@@ -1,0 +1,112 @@
+# Lessons learned
+
+What went wrong while building the station, and how it was fixed. Each fix is still guarded by a test or a comment at
+the spot. Most of these were found on a real board, not in a test.
+
+## WebUSB and USB timing
+
+* **Opening the ROM too early.** Opened 2 ms after the `connect` event, the Pi 5 second stage stopped reading
+  `pieeprom.bin` at a random offset. `rpiboot` sleeps 1 s before `libusb_open`; the page now waits 1 s
+  (`settleMs`). Queuing more bulk transfers did not help and was reverted.
+* **Chrome/WinUSB ends a control transfer after about 5 s**, while `rpiboot` waits up to 20 s. A request cut off while
+  the board was busy (recovery writing a signed EEPROM, about 4 s; the second stage checking a signed `boot.img`,
+  9–13 s) knocked it out of step: one more answer, then minutes of silence; after `boot.img` a garbled last message.
+  `rpiboot.exe` went through on the same board and files, which proved it was the page. Fix: 12 s without requests
+  after `pieeprom.bin` and after any file ≥ 1 MiB (`busySettleMs`), and, like `rpiboot`, a failed reply to the final
+  `Done` is ignored.
+* **Only one program may claim the interface**: `rpiboot.exe`, a second tab, or a dangling `ssh.exe` with an inherited
+  handle all break the page.
+* **The gadget reads the fastboot data phase in 64 KiB io_uring reads**: every `transferOut` but the last must be a
+  multiple of 64 KiB.
+
+## Secure boot state
+
+* **OTP burnt, report lost** (2026-10-06, `ebbdf4fd`). The first secure stage 1 broke off after the EEPROM was written.
+  The station still thought the board clean and sent the plain `recovery.bin`, which the locked ROM silently kept. Now
+  the station keeps an assumption about the lock, detects a refused second stage, retries with the other variant, and
+  settles it by the board's own report. See [Secure boot](Secure-Boot).
+* **`rpi-fastbootd` caches the OTP key status at start.** `otp-keyexport` generated the key later in the same boot, so
+  `oem fwcrypto init` tried to generate it again ("Failed to provision key: Unrecognized error code"). The patch
+  refreshes the status.
+* **Stock `rpi-fastbootd` was a master key to the board** (`cryptopen` + `mount` + `upload-file` of anything,
+  `fwcrypto sign-hash`, a TCP data plane). Hence the allowlist build.
+* **`rpi-fastbootd` cannot be a submodule**: a file name Windows refuses. It is cloned in the container.
+
+## Custom images (2026-10-12, a bookworm drone image)
+
+* **`MODULES=dep` in a chroot guesses the container's modules**: 15 in the initramfs where the image had 264.
+  `MODULES=most` for that run only.
+* **The image had no `/tmp`**: apt failed. A tmpfs for the chroot.
+* **`block-device-id` is trixie-only**: the keyscript reads the CID from sysfs.
+* **Bookworm's `rpi-fw-crypto` cannot read a pipe.** The first board flashed from a custom crypt image stopped at the
+  `(initramfs)` prompt; the keyscript printed nothing because `rpi-fw-crypto` failed without a message and `set -e`
+  ended the script. It now passes a regular file and reports failures; a test runs it against a fake that refuses
+  pipes. Prepared again, the same Imager file booted the board.
+* **Sparse images must not skip zero blocks in use.** `img2simg -s` or `e2image -ra` would leave zero-filled metadata
+  as "don't care", i.e. garbage on the card and always garbage under LUKS. `ext4_sparse.py` follows the allocation
+  bitmaps.
+* **A new FAT boot partition would drop the image's own files**: custom images are signed in place.
+
+## Sandboxed apps (2026-10-27/28)
+
+* **podman creates mount targets inside a `Rootfs=` directory.** One run without the user namespace left
+  `run/.containerenv` owned by real root, and every run with `UIDMap` then failed. Never start an app's container
+  without its `UIDMap`.
+* **crun mounts inside the app's user namespace**, so the container's root must traverse the path to the root file
+  system: `0711` / `0700` permissions, like Android's `/data/data`.
+* **systemd in the container needs `CAP_SYS_ADMIN` and AppArmor `mount`, `pivot_root`, `userns`**, or most Debian
+  services fail with `226/NAMESPACE`. AppArmor 4 denies `userns_create` to a profile without `userns,`.
+* **A memfd starts as mode 0777**: a read-only descriptor could be re-opened for writing through `/proc/self/fd`. The
+  provider makes it 0444 and seals it with `F_SEAL_FUTURE_WRITE`.
+* **The Raspberry Pi kernel disables the memory cgroup** by default: `cgroup_enable=memory`.
+* **A dash in a slice name means a parent slice**: `vnapps.slice`, not `vn-apps.slice`.
+* **Debian's arm64 kernel builds virtio_blk and ext4 as modules**, and a kernel package has no `modules.dep`.
+* **`mke2fs -d <tarball>` loads libarchive at run time.** **A raw disk does not stay sparse on a Windows host.**
+* **tarfile stops quietly at a damaged header**: `sanitize` requires a proper tar end.
+* **The first board flashed "with the demo" had no apps at all** (2026-10-28, `2a03e58f`). The operator had ticked
+  *in the image* and pressed **Rebuild** without **Save**. The ticks are a page draft, the row's badge shows the draft,
+  and Rebuild force-builds the saved settings: the same digest, a `-r2` set without the packages. The build log's
+  `otp-image.yaml` (no `otp-apps`, no `packages:`) and the empty `image.packages` / `image.apps` in the sheet showed
+  it within minutes. Saved, the next build had a new digest and the demo ran. The page was left as it is (owner's
+  call); the README says Save first.
+* **`podman ps` on a just-flashed board said "Up About an hour".** A Pi 5 without an RTC battery boots at 1970 after a
+  power cut; systemd moved the clock to the image's build time, the container started at 26 s, NTP jumped the clock
+  about an hour forward at 35 s. podman keeps the start time it read. Not fixed on purpose (see [OS image](OS-Image)).
+
+## First boot and the image
+
+* **A first boot cut short lost Wi-Fi and SSH for good** (2026-10-06). The board was unplugged during cloud-init; its
+  per-instance markers survived as empty files. The first-boot work is now one `bootcmd` block with its own marker
+  written after `sync`, SSH also via the `ssh` flag file, and stage 3 ends with power-off.
+* **Raspberry Pi OS Lite keeps Wi-Fi off**, and nothing in Imager's cloud-init files turns it on:
+  `raspi-config nonint do_wifi_country`. YAML 1.1 reads a bare `on` as `true`.
+* **`iwd` failed on the real board**; the image went to NetworkManager, then to the exact Raspberry Pi OS Lite package
+  set.
+* **"Password doesn't fit"** was not the keyboard after all (cloud-init in a chroot proved the hash applied), but
+  `image.keyboard` stayed.
+* **mmdebstrap leaves the build host's `/etc/resolv.conf`** when systemd-resolved is absent; `machine-id` must end as
+  `uninitialized`.
+* **Since rpi-image-gen v2.9.0 `cmdline.txt` does not exist at customize time**: kernel parameters are linux-base
+  fragments.
+* **The image's ext4 uses 16 KiB blocks**: an x86 kernel cannot mount it.
+
+## Builds on Windows
+
+* **Docker Desktop registers its own `aarch64` binfmt handler**, but rpi-image-gen checks
+  `/proc/sys/fs/binfmt_misc/qemu-aarch64` by name: the station runs `tonistiigi/binfmt --install arm64` (lost on every
+  Docker Desktop restart, re-checked before each arm64 build).
+* **A Windows checkout has CRLF, no executable bits, and git symlinks become text files**: every script is staged
+  CR-stripped with `chmod` restored in the container; nothing relies on symlinks; new files are committed LF.
+* **pi-gen-micro's local apt repo has a `Release` without hashes**, and it keeps two dpkg databases.
+* **Builds sometimes hang**: a no-output watchdog kills the named container; one heavy build at a time across
+  processes; forced rebuilds go to `-r2`, `-r3`.
+* **An exact Python patch pin broke `.venv`** when uv removed that patch release ("did not find executable at
+  …cpython-3.15.1…"): `.python-version` is now `3.15`.
+* **`bash` on `PATH` may be WSL's launcher**, which fails shell tests; put Git's `usr\bin` first.
+
+## Google Sheets
+
+* **60 requests per minute per user**: records are cached, writes re-read the row's serial first, every request has
+  timeouts, failures retry every 10 s, and the server starts without Google.
+* **An OAuth app left in *Testing* expires logins after 7 days**: publish it (the `drive.file` scope needs no
+  verification).
