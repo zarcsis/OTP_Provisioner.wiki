@@ -77,6 +77,11 @@ runs the official `update-pieeprom.sh` in the tools image:
 The board reports `SECURE_BOOT_PROVISION` and its `CUSTOMER_KEY_HASH`. The verdict requires `success` and the
 hash the station computed. Only then does the registry record the board as locked to its key.
 
+**JTAG lock.** `program_jtag_lock=1` only takes on a board whose OTP holds a key hash, so it can also be added by a
+later secure stage 1 of a locked board, but never taken back. When it was sent, the verdict also requires the board
+to report `JTAG_LOCKED=1`; a missing or `0` report fails the stage. A board that has reported it keeps it in the
+registry (`facts.jtag_locked`, the **JTAG** line of the board card) and is not sent `program_jtag_lock=1` again.
+
 **Why `ENABLE_SELF_UPDATE=0`, and `rpi-eeprom-update` off in the secure image.** The bootloader is signed for
 this board and only the station may change it. A bootloader that updates itself from the boot partition, or an OS
 service that schedules an update, would at best fail and at worst leave the board on a configuration nobody
@@ -186,7 +191,7 @@ The same chain, with these differences (the detail, the risks and what a product
 | Operation | When | What it does, forever |
 | --- | --- | --- |
 | `program_pubkey=1` (stage 1) | secure, board not yet locked | burns the SHA-256 of the board's RSA public key into OTP; from then on the SoC only runs EEPROM and boot images signed with that key |
-| `program_jtag_lock=1` (stage 1) | secure and `provisioning.jtag_lock` | permanently disables VideoCore JTAG |
+| `program_jtag_lock=1` (stage 1) | secure and `provisioning.jtag_lock`, board not reported locked yet | permanently disables VideoCore JTAG; the board must report `JTAG_LOCKED=1` |
 | device key generation (stage 3) | secure, blank key slot | the firmware generates the device-unique ECDSA P-256 key in OTP; it cannot be changed or erased |
 | `erase` (stage 3) | `provisioning.erase_storage` | wipes the card before the partition table is written |
 
