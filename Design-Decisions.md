@@ -63,6 +63,19 @@ re-litigation in this codebase; the others follow from them or from what the har
 | **AppArmor on in the station image** | The sandboxed apps depend on it; the Raspberry Pi kernel has it built in but selects no LSM. |
 | **No waiting for network time** | A drone may have no network; nothing in the station depends on wall-clock time. |
 
+## Board families (2026-11-09)
+
+Choices made when the Compute Module 4 was added (see [Compute Module 4](Compute-Module-4)).
+
+| Decision | Why |
+| --- | --- |
+| **The CM4 only, of the BCM2711 boards** | The Pi 4 Model B, Pi 400 and CM4S have the same boot ROM but no RPIBOOT jumper or no USB device port the gadget can use. They are refused once stage 1's `USER_BOARDREV` report says what they are. |
+| **One place knows what differs** (`otp_server/boards.py`) | Every part reads the board's `Family`; no chip name or `2712` is written into the code elsewhere. A board is served only its family's files. |
+| **One gadget for both families** (`pi5-family,cm4`) | The daemon, the helper and the kernel are the same; only firmware and device trees differ. |
+| **CM4 images built by default; can be turned off** | `builds.image.families` defaults to `pi5`, `cm4`; a station that never sees a CM4 drops `cm4` and saves two builds. |
+| **`aes-xts-plain64` for every family** | The station builds every container itself in one format; rpi-image-gen's Adiantum choice for a SoC without AES instructions is overridden in every image config. |
+| **The Pi 5 keeps its old names** | `clear` / `crypt`, `current-<variant>.json` and the `pi5-family` gadget stay as they were: existing work directories and sheets rely on them. The CM4's are `cm4-clear` / `cm4-crypt`. |
+
 ## Sandboxed apps
 
 | Decision | Why |

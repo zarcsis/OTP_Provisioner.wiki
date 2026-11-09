@@ -6,8 +6,8 @@ Google Sheets replaced by a production store, the open scenario dropped, the pag
 ## WebUSB and the protocols
 
 * Chromium only; a secure context (`https://`, or `127.0.0.1`). On Windows the devices must be bound to WinUSB
-  (`rpiboot_setup.exe`'s inf covers `0a5c:2712` and `18d1:4e40`); the 5 s control-transfer limit is Chrome's, not the
-  board's. Linux needs udev `uaccess` rules. Permissions are per device.
+  (`rpiboot_setup.exe` covers `0a5c:2712`, `0a5c:2711` for a CM4, and `18d1:4e40`); the 5 s control-transfer limit is
+  Chrome's, not the board's. Linux needs udev `uaccess` rules. Permissions are per device.
 * A re-enumeration is a new `USBDevice` object; code that keeps the old one hangs.
 * Keep the timings (1 s settle, 12 s busy pauses, 10 s bulk-stall watchdog, 15 s refusal detection), the 16 KiB bulk
   pieces, the 64 KiB-aligned fastboot data phases and the 256-byte command frames. The upstream references are
@@ -19,7 +19,9 @@ Google Sheets replaced by a production store, the open scenario dropped, the pag
   bootloader blob.
 * **Losing a board's RSA key bricks it for the station**: back up `rsa_private_pem` before stage 1 runs.
 * Two `bootcode5.bin` variants; the ROM never says which it wanted. Keep the assumption logic or an operator override:
-  the report can be lost after OTP is burnt. "Always send the signed one" does not work either.
+  the report can be lost after OTP is burnt. "Always send the signed one" does not work either. A BCM2711 (CM4) has
+  one `bootcode4.bin` for both states: its refusal says nothing about OTP, and the assumption only decides whether
+  stage 1 sends `program_pubkey=1` again (it does not; the board's report settles it).
 * `rpi-fastbootd` READ-locks the key at start; a helper that must read it runs before it, and anything that creates the
   key later must refresh the daemon's cached status.
 
@@ -71,8 +73,28 @@ Google Sheets replaced by a production store, the open scenario dropped, the pag
   the new seed.
 * AppArmor is on only through the kernel command line; anything that rewrites `cmdline.txt` instead of editing it drops
   it. Since rpi-image-gen v2.9.0 kernel parameters are linux-base fragments.
-* The package set is pinned to one Raspberry Pi OS Lite release; regenerate it when the base release moves and
+* The package set is pinned to one Raspberry Pi OS Lite release; regenerate it (and the kernel layers
+  `otp-rpios-kernel-2712` / `-v8`, from the same `.info` by `image/rpios_packages.py`) when the base release moves and
   re-verify the first boot on hardware.
+
+## The Compute Module 4
+
+* Its family is the boot ROM's (`BCM2711`), but so is a Pi 4 Model B's, a Pi 400's and a CM4S's: only `USER_BOARDREV`
+  from stage 1 (type `0x14`) says it is a CM4. A port that skips stage 1 cannot tell them apart.
+* It enters RPIBOOT through the nRPIBOOT jumper and stays in it for stages 2 and 3 because of the jumper (no
+  `set_reboot_order` on a BCM2711); the operator removes it after stage 3. `shutdown` only halts a CM4.
+* Its gadget and OS firmware (`start4*.elf`) come from Raspberry Pi's apt repository at build time and decide whether
+  `rpi-fw-crypto` and `lock_device_private_key` work (on a Pi 5 the EEPROM decides). The gadget's `raspi-firmware`
+  version is not part of the gadget key: a firmware regression would not rebuild anything.
+* Everything that depends on the SoC is read from the board's family (`otp_server/boards.py`); a board gets only its
+  family's files, and an `image.json` whose device class is its family's (rpiidp refuses another). The Pi 5 keeps its
+  old names (`clear` / `crypt`, `current-<variant>.json`, the `pi5-family` gadget); `builds.gadget.targets` reaches
+  pi-gen-micro comma-separated.
+* Its security is weaker than a Pi 5's (no customer counter-signature, the key lock in the OS firmware, software AES);
+  a product on the CM4 needs what [Compute Module 4](Compute-Module-4#security-the-same-chain-three-weaker-links)
+  lists, first of all EEPROM write protection.
+* Unconfirmed on hardware (2026-11-09): the 8-hex USB serial of the BCM2711 ROM, the WebUSB timings, the cut-down
+  firmware's crypto service in the gadget, the CM4 crypt image's initramfs, the eMMC erase time.
 
 ## Sandboxed apps
 

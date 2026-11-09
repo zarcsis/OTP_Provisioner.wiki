@@ -13,7 +13,7 @@ flowchart LR
         W[("Work directory<br/>artifacts, jobs, per-board files")]
     end
     G[("Google Sheets<br/>settings + modules")]
-    B["Raspberry Pi 5<br/>boot ROM / second stage /<br/>fastboot gadget"]
+    B["Raspberry Pi 5 or CM4<br/>boot ROM / second stage /<br/>fastboot gadget"]
 
     P -- "JSON + files (same origin)" --> S
     S -- "OAuth, Sheets API" --> G
@@ -36,7 +36,8 @@ the module, stage and build endpoints answer **401** with what is missing.
 | --- | --- |
 | `ModuleService` ([`modules.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/modules.py)) | The only writer of board records and the only place that decides stage verdicts. Generates per-board secrets on first contact, tracks the scenario, the OTP lock state and the device key. |
 | `Artifacts` ([`artifacts/`](https://github.com/zarcsis/OTP_Provisioner/tree/master/otp_server/artifacts)) | Turns a board record into a **stage manifest** (`/api/modules/{serial}/stage/{n}`): the list of files the page must give the board, with sizes and SHA-256. It **pins** those files: `/files/{name}` serves exactly the bytes the manifest named, or 409 if they changed since. |
-| Builders | `tools` (the signing/packing image), `gadget` (the fastboot ramdisk), `image` (the OS image, two variants), stage 1 and stage 2 files, the per-board LUKS container, custom images, apps. |
+| Board families ([`boards.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/boards.py)) | The one place that knows what differs between a BCM2712 board (`pi5`) and a BCM2711 Compute Module 4 (`cm4`). See below. |
+| Builders | `tools` (the signing/packing image), `gadget` (the fastboot ramdisk), `image` (the OS image, two variants per board family), stage 1 and stage 2 files, the per-board LUKS container, custom images, apps. |
 | `Jobs` ([`jobs.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/jobs.py)) | Background jobs with logs streamed to the page over Server-Sent Events. Heavy builds (gadget, image, apps) are serialised by `<work>/tmp/heavy.lock`, across processes. Quick builds (signing, the LUKS container) run inline in the manifest request with the same machinery. |
 | Docker runner ([`docker.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/docker.py)) | Runs the docker CLI, names every container, kills one that prints nothing for `docker.idle_timeout`, registers the arm64 binfmt handler, masks secrets in logged command lines. |
 | Storage ([`storage/`](https://github.com/zarcsis/OTP_Provisioner/tree/master/otp_server/storage)) | The `modules` worksheet: one row per board, an append-only field list, cached in memory, quota-aware. |
@@ -53,6 +54,17 @@ replaces a served build in place; it goes to `-r2`, `-r3`, … next to it.
 Why: a board must get exactly the bytes the manifest promised, a manifest must never mix files from two builds,
 and an operator must be able to tell from a name what went into it. The same discipline is what made the
 2026-10-28 "board without its apps" case diagnosable in minutes (see [Lessons learned](Lessons-Learned)).
+
+### Board families
+
+A board's family comes from the boot ROM it reports (`chip` in its record; a record without one is a Pi 5): `pi5`
+for the BCM2712 (Raspberry Pi 5, CM5, Pi 500), `cm4` for the BCM2711 of a Compute Module 4.
+[`otp_server/boards.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/boards.py) holds
+everything that depends on it: the second stage's name, the EEPROM size, whether the second stage is counter-signed,
+`set_reboot_order`, the image's device layer, kernel layer and device class, the `boot.img` board, the gadget
+targets that boot it, the accepted board types, the operator's texts. Every other part reads these from its
+`Family`, never from a chip name written into the code. A board is served only its family's files, and a board of no
+supported family or model is refused at every stage. Details on [Compute Module 4](Compute-Module-4).
 
 ## The page
 
@@ -95,8 +107,8 @@ up the same registry when the same account signs in. It is also the first thing 
 | Image | From | Builds |
 | --- | --- | --- |
 | `otp-tools` | [`docker/tools.Dockerfile`](https://github.com/zarcsis/OTP_Provisioner/blob/master/docker/tools.Dockerfile) | everything that signs or packs: stage 1 EEPROM, stage 2 signatures, the per-board boot partition, the LUKS container, custom image preparation |
-| `otp-gadget-builder` | [`docker/gadget.Dockerfile`](https://github.com/zarcsis/OTP_Provisioner/blob/master/docker/gadget.Dockerfile) (arm64) | the pi-gen-micro fastboot ramdisk with the station's `rpi-fastbootd` and the `otp-keyexport` helper |
-| `otp-image-builder` | [`image/docker/`](https://github.com/zarcsis/OTP_Provisioner/tree/master/image/docker) | the OS image with rpi-image-gen, in two variants (`clear`, `crypt`) |
+| `otp-gadget-builder` | [`docker/gadget.Dockerfile`](https://github.com/zarcsis/OTP_Provisioner/blob/master/docker/gadget.Dockerfile) (arm64) | the pi-gen-micro fastboot ramdisk with the station's `rpi-fastbootd` and the `otp-keyexport` helper, one for both families |
+| `otp-image-builder` | [`image/docker/`](https://github.com/zarcsis/OTP_Provisioner/tree/master/image/docker) | the OS image with rpi-image-gen, in two variants (`clear`, `crypt`) per board family (`cm4-clear`, `cm4-crypt` for the CM4) |
 | `otp-app-builder` | [`docker/apps.Dockerfile`](https://github.com/zarcsis/OTP_Provisioner/blob/master/docker/apps.Dockerfile) | an app's root file system, installed in a throwaway arm64 VM |
 
 Why Docker: rpi-image-gen and pi-gen-micro need Linux (mount and user namespaces, arm64 emulation); the station
@@ -114,7 +126,9 @@ Artifacts never live in the repository: `%LOCALAPPDATA%\OTP_Provisioner` on Wind
 google/                 the OAuth token, which spreadsheet belongs to which account
 artifacts/stage1/       shared unsigned stage-1 files
 artifacts/gadget/       the gadget, <key>[-r<N>]
-artifacts/image/        the OS image sets (<name>-<variant>-<version>-<digest>), current-<variant>.json, cfg/ per build job
+artifacts/image/        the OS image sets (<name>-<label>-<version>-<digest>), current-<label>.json, cfg/ per build job
+                        (label: clear, crypt for the Pi 5; cm4-clear, cm4-crypt for the CM4)
+artifacts/image-json/   a custom set's image.json with another family's device class (a CM4's)
 artifacts/custom/       uploaded custom images and their prepared sets
 artifacts/packages/     uploaded .debs, prepared app root file systems, the installer VM kit
 modules/<serial>/       per-board files: signed stage 1/2 (secure), the boot partition, the LUKS container

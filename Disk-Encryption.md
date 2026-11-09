@@ -23,10 +23,11 @@ flowchart LR
     R --> V
 ```
 
-* **`d`** is the BCM2712's device-unique OTP key (`rpi-fw-crypto` key-id 1). The firmware generates it on request
-  (an irreversible OTP write) and computes HMACs with it.
+* **`d`** is the SoC's device-unique OTP key (`rpi-fw-crypto` key-id 1): the BCM2712's, or the BCM2711's on a
+  Compute Module 4. The firmware generates it on request (an irreversible OTP write) and computes HMACs with it.
 * **The message** is the SD card's CID exactly as the kernel shows it in sysfs, *including the trailing newline*
-  (what `block-device-id` prints).
+  (what `block-device-id` prints). On a CM4 with eMMC the "card" is the eMMC: `mmcblk0` either way, its CID read the
+  same way.
 * **The LUKS key** is `hex(HMAC-SHA256(key = d as 32 big-endian bytes, msg = CID + "\n"))`: 64 lowercase hex
   characters, no newline (`secrets_gen.luks_key()`). Confirmed on hardware on 2026-10-06: `oem cryptcheck`
   answered keyslot 0 for a station-built container.
@@ -69,13 +70,20 @@ in the tools image, after the key export, when the page asks for the stage-3 man
 
 | Parameter | Value | Why |
 | --- | --- | --- |
-| Format | LUKS2, `aes-xts-plain64`, 512-bit volume key | the standard dm-crypt setup the initramfs knows |
+| Format | LUKS2, `aes-xts-plain64`, 512-bit volume key, for every board family | the standard dm-crypt setup the initramfs knows (see the cipher note below) |
 | Sector size | 4096 | 4 KiB encryption units instead of 512-byte ones (the image's ext4 blocks are larger still); the XTS tweak still counts 512-byte units (below) |
 | Data offset | 16 MiB | room for the LUKS2 header and keyslots (cryptsetup's LUKS2 default) |
 | Label / UUID | `OSROOT_CRYPT` / the UUID of the image's provisioning map | the boot-time `by-slot` udev rules and `crypttab` find it by these |
 | KDF | argon2id, low cost | the passphrases are 256-bit random secrets: an expensive KDF adds boot time, not security |
 | Keyslot 0 | the LUKS key of the card the gadget reports (`getvar mmc-cid`) | |
 | Keyslot 1 | the recovery passphrase, with `provisioning.recovery_passphrase` (default off) | |
+
+**The cipher on a Compute Module 4.** The BCM2711 has no AES instructions, and rpi-image-gen picks Adiantum
+(`xchacha12,aes-adiantum-plain64`) for a SoC without `hw:crypto`. The station builds every container in
+`aes-xts-plain64` itself, so every image config it renders sets `device.luks2_cipher: aes-xts-plain64`: the crypt
+image is configured for the cipher of the container the board really gets. On a CM4 dm-crypt then runs the
+bit-sliced NEON AES: constant-time, so cache timing is not the concern, but noticeably slower than a Pi 5 and a CPU
+cost on every disk access (see [Compute Module 4](Compute-Module-4)).
 
 Then [`luks_encrypt.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/docker/scripts/luks_encrypt.py)
 **encrypts the plain sparse pieces of the image exactly as dm-crypt would**, writing ciphertext sparse pieces and
@@ -124,7 +132,7 @@ board; that is why `cryptcheck` was added (see [Fastboot gadget](Fastboot-Gadget
 * **`otp-growroot`** (in every crypt image, station and custom) grows the root at the first boot: the partition when
   it ends before the card does, the LUKS2 mapping, the ext4 inside.
 * **`lock_device_private_key=1`** in the signed `config.txt` keeps the raw key away from Linux while `hmac` keeps
-  working (see [Secure boot](Secure-Boot)).
+  working (see [Secure boot](Secure-Boot); on a CM4 the signed `start4.elf` applies it).
 
 ## What is protected, and what is not
 
@@ -152,6 +160,8 @@ files, which carry the account's password hash and the Wi-Fi PMK.
   encryption; export every time: the key crosses the client every time) are worse.
 * **Prove the key with `cryptcheck`**, never with an open container.
 * **Low-cost KDF**, because the secrets are full-entropy.
+* **`aes-xts-plain64` for every family** (2026-11-09), also on the CM4 without AES instructions: one container
+  format, built the same way on the station for every board.
 
 ## How to check it
 

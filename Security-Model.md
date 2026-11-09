@@ -2,7 +2,8 @@
 
 This page collects who is trusted with what, what each party can see, and the weak points that are accepted
 because this is a demo station. The mechanisms themselves are on [Secure boot](Secure-Boot),
-[Disk encryption](Disk-Encryption), [Fastboot gadget](Fastboot-Gadget) and [Sandboxed apps](Sandboxed-Apps).
+[Disk encryption](Disk-Encryption), [Fastboot gadget](Fastboot-Gadget) and [Sandboxed apps](Sandboxed-Apps); what is
+weaker on a Compute Module 4 is on [Compute Module 4](Compute-Module-4).
 
 ## Parties and trust
 
@@ -12,7 +13,7 @@ because this is a demo station. The mechanisms themselves are on [Secure boot](S
 | **Google spreadsheet** | yes, unprotected | the same secrets, in the clear | demo decision; production must encrypt at rest and control access |
 | **Page / client machine** | **no** | nothing secret, except the OTP device key once in transit | in the future the client is someone else's machine |
 | **Operator** | partly | drives the page, confirms irreversible steps | an operator mistake must not burn the wrong board |
-| **The board's OS** | no, for the device key | can ask the firmware for HMACs, cannot read the key | `lock_device_private_key=1` |
+| **The board's OS** | no, for the device key | can ask the firmware for HMACs, cannot read the key | `lock_device_private_key=1` (on a CM4 applied by the signed `start4.elf`) |
 | **System packages** | yes | run as root on the board | the operator vouches for them |
 | **Apps** | no | their own sandbox | containers, AppArmor, filtered D-Bus |
 | **Whoever holds the SD card** | no | ciphertext root, plain boot partition | secure scenario |
@@ -64,20 +65,24 @@ advances, and a secure stage 3 is accepted only with the exported key and `crypt
 | Gadgets signed with the stock `rpi-fastbootd` before the restricted build | still valid for those boards (signatures cannot be withdrawn) | rebuild before boards go out; keep per-board stage-2 files on the station |
 | The open scenario | no secure boot, no encryption | it will be dropped |
 | No authentication besides Google on the station | anyone who can reach the port can fetch signed files | TLS, authentication, the server elsewhere |
+| CM4: the boot ROM runs any Raspberry Pi-signed second stage | with physical access and RPIBOOT a locked module's EEPROM can be reflashed: a denial of service, or a downgrade to an older Raspberry Pi-signed bootloader with the board's own signed config | EEPROM write protection (`EEPROM_nWP` low + `eeprom_write_protect=1`), nRPIBOOT not reachable, `program_arb=1` after hardware tests ([Compute Module 4](Compute-Module-4)) |
+| CM4: the key lock and `rpi-fw-crypto` live in `start4*.elf`, taken unpinned from Raspberry Pi's apt repository at build time | old firmware would ignore the lock (the station refuses it); a firmware regression rebuilds nothing; firmware fixes need stage 3 again | pin and record the firmware version |
+| CM4: no AES instructions | dm-crypt runs bit-sliced NEON AES: slower, costs CPU | measure for the workload |
 
 ## What a board resists (secure scenario)
 
 | Attack | Stopped by |
 | --- | --- |
-| Booting other code (a different card, a modified `boot.img`, an unsigned EEPROM) | secure boot: OTP key hash, counter-signed second stage, signed EEPROM, `boot.sig` |
+| Booting other code (a different card, a modified `boot.img`, an unsigned EEPROM) | secure boot: OTP key hash, counter-signed second stage (Pi 5), signed EEPROM, `boot.sig` |
+| Reflashing the EEPROM over rpiboot | Pi 5: only a recovery counter-signed by the station runs. **CM4: not stopped** (any Raspberry Pi-signed recovery runs): the module can be made unbootable, or downgraded to an older bootloader with its own signed config; see [Compute Module 4](Compute-Module-4) |
 | Reading the root from the card | LUKS2, key only from the board's firmware HMAC |
 | Cloning the card to another card | the key includes the card's CID |
 | Moving the card to another board | the key includes the board's OTP key; the other board refuses the boot files |
-| Extracting the OTP key from the running OS | `lock_device_private_key=1` in the signed `config.txt` |
+| Extracting the OTP key from the running OS | `lock_device_private_key=1` in the signed `config.txt` (a CM4's `start4*.elf` must know it: checked when the slot is signed) |
 | Using the provisioning gadget to read the board back | the restricted `rpi-fastbootd`: no `cryptopen`, `mount`, arbitrary `upload-file`, `getvar:private-key`, TCP |
 | Re-exporting the key with a later gadget | the board's own gadget carries `otp_keyexport=off` inside its signature |
 | An app reaching the network, the hardware, the firmware, the host or another app | the sandbox (see [Sandboxed apps](Sandboxed-Apps)) |
-| VideoCore JTAG | `program_jtag_lock=1`, if enabled |
+| VideoCore JTAG | `program_jtag_lock=1`, if enabled (off by default; recommended for a product on both families) |
 
 Root on a running secure board can still ask the firmware for HMACs while it runs (that is how the root is unlocked),
 and the root file system is open on a running board anyway. What it cannot do is take the device key away.

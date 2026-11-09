@@ -20,7 +20,9 @@ Raspberry Pi 5 kernel, `config.txt` and `cmdline.txt` in the boot partition. Tha
 pi-gen produce (bookworm or later). The upload (`PUT /api/custom-images`) is streamed to disk and checked as it
 arrives by [`otp_server/diskimage.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/diskimage.py)
 (compressed files, GPT, partition count and types, file systems, a truncated upload), and filed under the first 16
-hex digits of its SHA-256.
+hex digits of its SHA-256. The same prepared image also serves a Compute Module 4 when its boot partition has
+`kernel8.img`, `start4.elf` and `fixup4.dat` (Raspberry Pi OS images do; see
+[On a Compute Module 4](#on-a-compute-module-4)).
 
 ### Preparation, one set per scenario
 
@@ -62,13 +64,29 @@ distribution.
   Wi-Fi into it; the board boots with the configuration it was made with, and the page says so). An image with
   cloud-init gets the first-boot files like the station image.
 * On a **locked board** the image's own boot partition is **signed in place** (`boot-slot.sh` with `INPLACE=1`):
-  `boot.img` (its files, without what a Pi 5 never loads, plus `lock_device_private_key=1`), `boot.sig` and the
+  `boot.img` (its files, without what the board never loads, plus `lock_device_private_key=1`), `boot.sig` and the
   `config.txt` that loads it are added, everything else stays. Replacing the partition with a new FAT (the station
   image's way) would drop files the image needs (the drone image this was built for keeps its own configuration
 files there: `auth.ini`, `auth.json`, `custom.toml`, `userconf`).
 * `boot.img` must stay under the bootloader's ramdisk limit (128 MiB).
 * Software in the image that reads the raw OTP key (`rpi-fw-crypto privkey`, `rpi-otp-private-key`) gets an error on
   a secure board; `hmac` and `sign` work.
+
+### On a Compute Module 4
+
+A prepared set serves every board family; nothing is prepared twice. For a CM4 (see
+[Compute Module 4](Compute-Module-4)):
+
+* **`image.json` with the CM4's device class.** A custom set's `image.json` says `pi5`, and `rpi-fastbootd`'s
+  `oem idpinit` refuses an image whose `IGconf_device_class` does not name the board's model. A CM4 gets a copy with
+  `IGconf_device_class: cm4`, content-keyed under `<work>/artifacts/image-json/`.
+* **The boot partition is checked for every CM4 slot**, also an unsigned one: `kernel8.img`, `start4.elf` and
+  `fixup4.dat` must be there (a BCM2711 loads its firmware from the boot partition).
+* **Signed in place with `PRUNE=cm4`**: `rpi-make-boot-image -b cm4`, without the BCM2712 device trees and
+  `kernel_2712.img` / `initramfs_2712` (unless `config.txt` names a kernel).
+* **The firmware must know the key lock.** On a BCM2711 `start4.elf` applies `lock_device_private_key=1`, so the slot
+  is refused when a `start4*.elf` lacks the option string (firmware older than 2025-08): update the image's
+  `raspi-firmware`. Firmware fixes on a locked CM4 need stage 3 again.
 
 ### What it took (found on a real bookworm drone image, 2026-10-12)
 
@@ -107,16 +125,24 @@ while streaming, gaps read as zeros, nothing written to disk). The root partitio
 nothing the page may not see. Write it with Raspberry Pi Imager (*Use custom*, no OS customisation: the boot files
 are signed).
 
+**On a Compute Module 4.** A CM4 Lite takes the file on the SD card it had at stage 3, in a card reader. A CM4 with
+eMMC locked to its key cannot take it: the eMMC is reachable from outside only through rpiboot's mass-storage gadget,
+whose `boot.img` is not signed with the board's key, and a locked module boots only signed ones. usbboot's
+`secure-boot-msd` shows how one could be signed per board; the station does not do it. Run stage 3 again instead (the
+page says so when it prepares the file for a CM4).
+
 ## How to check it
 
 * **Automated:** `tests/test_custom_images.py` (upload checks, preparation calls, the keyscript's bytes against
   `luks_key()`, the pipe-refusing fake, `otp-growroot` byte-equal in both places), `tests/test_sparse.py`,
-  `tests/test_imagejson.py`.
+  `tests/test_imagejson.py`, `tests/test_cm4.py` (a custom image written to a CM4, `boot-slot.sh`'s board and firmware
+  checks under real bash).
 * **After a crypt preparation:** the job log ends with the checks of every initramfs; `lsinitramfs` of the prepared
   boot partition lists `otp-hwkey`, `rpi-fw-crypto` and `cryptroot/crypttab`.
 * **On hardware:** the Imager file of a custom secure set booted on board `ebbdf4fd` on 2026-10-12 (signed in-place
   boot partition with `lock_device_private_key=1`, the keyscript unlocking the root through the firmware HMAC). Stage
-  3 (fastboot) from a custom image and the open custom set are verified with Docker and the test suites only.
+  3 (fastboot) from a custom image and the open custom set are verified with Docker and the test suites only. No
+  custom image has been written to a CM4 yet.
 * **If a board stops at `(initramfs)`:** unlock by hand in that shell to tell a missing key from a wrong card:
 
   ```sh

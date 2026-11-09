@@ -224,6 +224,18 @@ service's start. It cannot use the board's hardware, the network, the host's con
 * **Debian's arm64 kernel builds virtio_blk and ext4 as modules**, and `mke2fs -d <tarball>` needs libarchive at run
   time. A raw disk does not stay sparse on a Windows host, so the VM's result disk is sized from the root image.
 
+## On a Compute Module 4
+
+The mechanism is the same, and an app's root file system is prepared once and goes into both families' images. The
+BCM2711 and BCM2712 kernel defconfigs (raspberrypi/linux `rpi-6.18.y`, compared on 2026-11-09) agree on every
+sandbox-relevant option; they differ in the page size (4 KiB vs 16 KiB) and `VA_BITS`. What does differ on a CM4:
+CPU side-channel mitigations (check `/sys/devices/system/cpu/vulnerabilities/*`), far fewer resources (a slower CPU,
+1-8 GB of RAM, software AES on every disk read; the limits were tuned on a Pi 5, and on a 1-2 GB module the sum of the
+apps' `memory=` limits must stay below the RAM minus what the system needs, or the host's OOM killer may hit a system
+service), the page size (an app checked only on a CM4 may fail on a
+Pi 5), and the camera stack (Unicam and the VideoCore ISP instead of RP1 and the PiSP). **The demo has not run on a
+CM4.** Details on [Compute Module 4](Compute-Module-4#sandboxed-apps-on-a-cm4).
+
 ## How to check it
 
 **Automated:** `tests/test_packages.py` (upload, preparation, the image inputs and problems), `tests/test_rootfs_tar.py`

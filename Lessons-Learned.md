@@ -73,6 +73,25 @@ the spot. Most of these were found on a real board, not in a test.
   power cut; systemd moved the clock to the image's build time, the container started at 26 s, NTP jumped the clock
   about an hour forward at 35 s. podman keeps the start time it read. Not fixed on purpose (see [OS image](OS-Image)).
 
+## Compute Module 4 (2026-11-09, found while adding it, not on hardware)
+
+These came out of upstream's code and documentation and the station's own builds; no CM4 has been provisioned yet.
+
+* **rpi-image-gen picks Adiantum for a SoC without hardware AES.** Its CM4 crypt image would have used
+  `xchacha12,aes-adiantum-plain64`, while the station builds every container in `aes-xts-plain64`. Every rendered
+  config now sets `device.luks2_cipher: aes-xts-plain64`.
+* **rpiidp's `oem idpinit` checks `IGconf_device_class`** against the board's model (`/proc/device-tree/model`):
+  `pi4` / `cm4` accept a CM4, `pi5` / `cm5` only BCM2712 boards. A custom set's `image.json` says `pi5`, so a CM4 gets
+  a copy with its own class.
+* **pi-gen-micro takes its targets comma-separated only.** `pi5-family cm4` makes it skip a target with a warning,
+  not fail; the station turns spaces into commas.
+* **On a BCM2711 the key lock lives in the OS firmware.** `lock_device_private_key` is applied by `start4.elf` inside
+  `boot.img`, not by the EEPROM, and firmware that predates it ignores the line silently. `boot-slot.sh` checks every
+  `start4*.elf` of a CM4 slot for the option string.
+* **The BCM2711 ROM has one second stage.** It runs the plain `recovery.bin` whatever its OTP holds, so the Pi 5's
+  refused-second-stage detection has nothing to detect on a CM4, and a slow start there must not count as a refusal:
+  the page arms it only when the manifest names a recovery variant.
+
 ## First boot and the image
 
 * **A first boot cut short lost Wi-Fi and SSH for good** (2026-10-06). The board was unplugged during cloud-init; its
@@ -88,7 +107,7 @@ the spot. Most of these were found on a real board, not in a test.
   `uninitialized`.
 * **Since rpi-image-gen v2.9.0 `cmdline.txt` does not exist at customize time**: kernel parameters are linux-base
   fragments.
-* **The image's ext4 uses 16 KiB blocks**: an x86 kernel cannot mount it.
+* **The Pi 5 image's ext4 uses 16 KiB blocks**: an x86 kernel cannot mount it (the CM4 image's uses 4 KiB).
 
 ## Builds on Windows
 

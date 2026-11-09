@@ -1,10 +1,10 @@
 # OTP_Provisioner
 
-**OTP_Provisioner is a provisioning station for Raspberry Pi 5 boards.** A board plugged into the station over
-USB-C leaves it with its bootloader updated, secure boot locked to a key of its own, a device-unique key in its
-one-time-programmable memory (OTP), and an operating system on its SD card whose root file system only that
-board can decrypt. The station can also build the operator's own applications into that system, each one
-running in its own sandbox.
+**OTP_Provisioner is a provisioning station for Raspberry Pi 5 boards** and, since 2026-11-09, Compute Module 4
+modules. A board plugged into the station over USB leaves it with its bootloader updated, secure boot locked to a
+key of its own, a device-unique key in its one-time-programmable memory (OTP), and an operating system on its SD
+card (or a CM4's eMMC) whose root file system only that board can decrypt. The station can also build the
+operator's own applications into that system, each one running in its own sandbox.
 
 The station is one Python server and one web page:
 
@@ -13,8 +13,9 @@ The station is one Python server and one web page:
   passed a stage.
 * **The page** ([`index.html`](https://github.com/zarcsis/OTP_Provisioner/blob/master/index.html),
   [`js/`](https://github.com/zarcsis/OTP_Provisioner/tree/master/js)) runs in Chrome or Edge and drives the board
-  over **WebUSB**. It speaks the `rpiboot` protocol to the BCM2712 boot ROM and the `fastboot` protocol to a
-  provisioning gadget running on the board. No native tool (`rpiboot`, `fastboot`) is involved at run time.
+  over **WebUSB**. It speaks the `rpiboot` protocol to the boot ROM (the BCM2712's, or the BCM2711's on a Compute
+  Module 4) and the `fastboot` protocol to a provisioning gadget running on the board. No native tool (`rpiboot`,
+  `fastboot`) is involved at run time.
 
 Everything the station knows lives in a Google spreadsheet of the signed-in operator. There is no configuration
 file and no local database.
@@ -27,7 +28,8 @@ file and no local database.
 
 A Raspberry Pi 5 is easy to copy: take out the SD card, read it, put it into another board. For devices that
 carry a customer's software and data into the field (the use case behind this project is drones), that is not
-acceptable. The BCM2712 has what it takes to stop it:
+acceptable. The BCM2712 has what it takes to stop it (and so, with weaker links, does the BCM2711 of a Compute
+Module 4; see [Compute Module 4](Compute-Module-4)):
 
 * **Secure boot.** Once the SHA-256 of an RSA public key is burnt into OTP, the boot ROM and the bootloader run
   only code signed with the matching private key.
@@ -63,6 +65,7 @@ The open scenario is a convenience and will be dropped in the future; the secure
 | Custom OS images | the operator's own `.img`, prepared for both scenarios | [Custom images and the Imager file](Custom-Images-and-Imager-File) |
 | Image file for Raspberry Pi Imager | re-flash a locked board's own card without the station | [Custom images and the Imager file](Custom-Images-and-Imager-File) |
 | System packages and sandboxed apps | your `.deb`s in the image; untrusted ones run in containers, isolated from the board and each other | [Sandboxed apps](Sandboxed-Apps) |
+| Compute Module 4 | the same three stages and both scenarios on a CM4 (BCM2711), with a weaker boot chain than a Pi 5's | [Compute Module 4](Compute-Module-4) |
 | Google Sheets storage | settings and the board registry in the operator's own spreadsheet | [Architecture](Architecture) |
 
 ## Status
@@ -75,12 +78,17 @@ The open scenario is a convenience and will be dropped in the future; the secure
 * **2026-10-28:** sandboxed apps ran from the station image on a second Pi 5 (board `2a03e58f`, open scenario):
   the demo detector in its container, the provider receiving its detections, the sandbox probe
   23 PASS / 2 INFO / 0 FAIL.
+* **2026-11-09:** Compute Module 4 support written: one gadget for both families, an image pair per family, stage 1
+  from `firmware-2711`. Checked without a module: the test suites, the page self-test, real builds of the gadget and
+  all four images, the real `stage1.sh` and `boot-slot.sh`, and the end-to-end runner on the real artifacts with a mock
+  CM4 (514 checks over four scenarios); **not on a real CM4 yet**.
 
 What has not been on hardware yet is listed in [Testing and verification](Testing-and-Verification).
 
 ## Where to go next
 
 * New to the project: [Architecture](Architecture), then [Provisioning flow](Provisioning-Flow).
+* Provisioning a Compute Module 4, and how its security differs: [Compute Module 4](Compute-Module-4).
 * Security review: [Security model](Security-Model), [Secure boot](Secure-Boot),
   [Disk encryption](Disk-Encryption), [Fastboot gadget](Fastboot-Gadget), [Sandboxed apps](Sandboxed-Apps).
 * Why things are the way they are: [Design decisions](Design-Decisions) and [Lessons learned](Lessons-Learned).

@@ -3,6 +3,7 @@
 **Overview**
 * [Architecture](Architecture)
 * [Provisioning flow](Provisioning-Flow)
+* [Compute Module 4](Compute-Module-4)
 
 **Security**
 * [Secure boot](Secure-Boot)

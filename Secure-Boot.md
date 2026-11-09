@@ -17,6 +17,11 @@ What "closed" means, concretely:
 
 The disk encryption that builds on this is on [Disk encryption](Disk-Encryption).
 
+This page describes the Raspberry Pi 5 (BCM2712). A Compute Module 4 (BCM2711) gets the same chain with three weaker
+links: its boot ROM runs any second stage Raspberry Pi signed (point 1 does not hold), its key lock is applied by
+`start4.elf` inside `boot.img` instead of the EEPROM, and it has no AES instructions. See
+[On a Compute Module 4](#on-a-compute-module-4) below and [Compute Module 4](Compute-Module-4).
+
 ## The chain of trust
 
 ```mermaid
@@ -41,7 +46,7 @@ At first contact (`hello`) the server generates, once and for good
 
 | Secret | Content |
 | --- | --- |
-| `rsa_private_pem` / `rsa_public_pem` | RSA-2048 boot-signing key (the BCM2712 supports RSA-2048 only) |
+| `rsa_private_pem` / `rsa_public_pem` | RSA-2048 boot-signing key (the BCM2712 and the BCM2711 support RSA-2048 only) |
 | `customer_key_hash` | `sha256(n as 256 little-endian bytes ‖ e as 8 little-endian bytes)`: the hash of the 264-byte bootloader key blob, **not** of the PEM or DER |
 | `device_secret` | 32 random bytes, the root of the optional LUKS recovery passphrase |
 
@@ -103,6 +108,10 @@ Manual overrides remain for the case where everything else fails: `uv run -m otp
 <serial>` and `mark-unlocked <serial>`. Any port of the station must keep the assumption logic or an operator
 override, because the report can be lost after OTP is burnt.
 
+**A CM4 has one second stage.** Its BCM2711 ROM runs the plain `recovery.bin` (as `bootcode4.bin`) in both states,
+so a refusal says nothing about its OTP and the page does not watch for one. The assumption only decides whether the
+next stage 1 sends `program_pubkey=1` again (it does not); the board's report settles it.
+
 ## Stage 2: the signed gadget
 
 [`docker/scripts/stage2-sign.sh`](https://github.com/zarcsis/OTP_Provisioner/blob/master/docker/scripts/stage2-sign.sh)
@@ -112,7 +121,8 @@ makes, for a locked board:
 * a `bootfiles.bin` whose `2712/bootcode5.bin` is counter-signed (`rpi-sign-bootcode -c 2712 -n 16 -v 0`) and which
   carries the board's public key as `2712/pubkey.bin`, in the bootloader's binary form. Since usbboot 2026-10-23
   the bootloader reads the key that verifies `boot.img` from there when it boots over rpiboot, instead of from SPI
-  flash (usbboot's own `sign.sh` does the same);
+  flash (usbboot's own `sign.sh` does the same). For a CM4, `2711/bootcode4.bin` stays as it is and the key is added
+  as `2711/pubkey.bin`;
 * once the station holds the board's device key: **the board's own gadget**, with `otp_keyexport=off` in the
   `cmdline.txt` inside `boot.img`, before `boot.sig` is made. The flag is covered by the signature, so a client
   cannot take it out, and the gadget never exports the key again.
@@ -134,7 +144,9 @@ The boot partition is re-signed for every secure board by
 
 With `lock_device_private_key=1` the firmware (EEPROM 2025-08-20 and later) refuses the raw key to Linux:
 `rpi-fw-crypto privkey`, the private-key mailbox call and the user-OTP mailbox calls fail, while `hmac`, `sign`
-and `pubkey` keep working. That is exactly what the initramfs needs to unlock the root, and nothing more.
+and `pubkey` keep working. That is exactly what the initramfs needs to unlock the root, and nothing more. On a CM4
+the firmware that applies the line is `start4.elf` inside the same `boot.img`, so `boot-slot.sh` also refuses a CM4
+slot whose `start4*.elf` does not know the option (firmware older than 2025-08 would ignore it silently).
 
 **Why this matters.** Without the line, any root process on a secure board could read the OTP key, and with the
 card's CID compute the LUKS key of any card used in that board. With it, a compromised OS can still ask the
@@ -146,12 +158,28 @@ firmware for an HMAC while it runs, but it cannot take the key away. The line is
 `rpi-fastbootd` at its start), for the rest of that boot.
 
 **Custom images are signed in place.** A custom image may keep files in `/boot/firmware` that its software needs.
-`boot-slot.sh` with `INPLACE=1` adds `boot.img` (the image's boot files without what a Pi 5 never loads, plus the
+`boot-slot.sh` with `INPLACE=1` adds `boot.img` (the image's boot files without what the board never loads, plus the
 lock), `boot.sig` and the `config.txt` that makes the bootloader load it, and leaves everything else there.
 
 **A consequence worth knowing.** A secure board boots the signed `boot.img`, so anything the running system changes
 in `/boot/firmware` (a kernel update, `cmdline.txt`, `config.txt`, an overlay switch) has no effect until the board
 is provisioned again.
+
+## On a Compute Module 4
+
+The same chain, with these differences (the detail, the risks and what a product would need are on
+[Compute Module 4](Compute-Module-4#security-the-same-chain-three-weaker-links)):
+
+* **No customer counter-signature.** The BCM2711 ROM checks only Raspberry Pi's signature of the second stage (usbboot
+  `docs/secure-boot.md`, "Pi 4 vs Pi 5"), so any Raspberry Pi-signed recovery or bootloader runs over rpiboot. What
+  stays enforced is the signed EEPROM configuration and `boot.img` against the key hash in OTP. With physical access
+  and RPIBOOT, an attacker can reflash a locked module's EEPROM: a denial of service, or a downgrade to an older
+  Raspberry Pi-signed bootloader with the board's own (public) signed configuration. The station does not set the
+  bootloader's anti-rollback (`program_arb`); hardware EEPROM write protection is not implemented yet.
+* **The key lock lives in the OS firmware**, `start4.elf` inside the signed `boot.img`: `boot-slot.sh` checks it
+  (`check_firmware_lock`), and a firmware security update on a locked CM4 needs stage 3 again.
+* **No AES instructions**: the station keeps `aes-xts-plain64` (see [Disk encryption](Disk-Encryption)); dm-crypt
+  runs in software on the CM4.
 
 ## Irreversible operations
 
@@ -173,7 +201,8 @@ different key"). Keep a sacrificial board for experiments.
 * **Check the hash twice before burning it**, in the server and in `stage1.sh`, because a wrong one is forever.
 * **Track the lock state, including an assumed one**, rather than guess a second stage. See above.
 * **Lock the device key in the signed config**, not by a script in the OS, so that the OS cannot undo it.
-* **JTAG lock is opt-in**: it is irreversible and makes hardware debugging of a returned board impossible.
+* **JTAG lock is opt-in**: it is irreversible and makes hardware debugging of a returned board impossible. For a
+  product it is recommended on both families: VideoCore JTAG is a way to OTP.
 
 ## How to check it
 
@@ -205,4 +234,5 @@ row in the `modules` worksheet has `otp_key_hash` (what the board reported) equa
 
 The hardware record: board `ebbdf4fd` went through the whole secure chain on 2026-10-06 (signed EEPROM, locked
 OTP, signed gadget, re-signed boot partition), and a custom secure image with `lock_device_private_key=1` booted
-on it on 2026-10-12.
+on it on 2026-10-12. No Compute Module 4 has been through it yet; its checks are on
+[Compute Module 4](Compute-Module-4#how-to-check-a-cm4-on-hardware).
