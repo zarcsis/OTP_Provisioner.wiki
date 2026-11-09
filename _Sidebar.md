@@ -4,6 +4,7 @@
 * [Architecture](Architecture)
 * [Provisioning flow](Provisioning-Flow)
 * [Compute Module 4](Compute-Module-4)
+* [Compute Module 4 test plan](Compute-Module-4-Test-Plan)
 
 **Security**
 * [Secure boot](Secure-Boot)

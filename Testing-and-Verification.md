@@ -129,8 +129,8 @@ Written and checked without a module:
 
 Not confirmed on hardware: the BCM2711 ROM's 8-hex USB serial, the WebUSB
 timings, whether the gadget's cut-down `start4cd.elf` serves `rpi-fw-crypto` (key export, `fwcrypto init`,
-`cryptcheck`), the CM4 crypt image unlocking its root, the eMMC erase time, the sandbox probe. The checks for a first
-run are on [Compute Module 4](Compute-Module-4#how-to-check-a-cm4-on-hardware).
+`cryptcheck`), the CM4 crypt image unlocking its root, the eMMC erase time, the sandbox probe. The first run on a
+module follows the [Compute Module 4 test plan](Compute-Module-4-Test-Plan).
 
 Keep a **sacrificial board** for hardware tests: `program_pubkey`, the device key and `program_jtag_lock` are forever.
 

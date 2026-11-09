@@ -291,6 +291,9 @@ Differences that matter:
 
 ## How to check a CM4 on hardware
 
+The whole procedure for the first run, phase by phase with pass criteria, measurements and triage, is the
+[Compute Module 4 test plan](Compute-Module-4-Test-Plan); the tables below are its core checks.
+
 Use a sacrificial module for the first secure run: `program_pubkey`, the device key and `program_jtag_lock` are
 forever.
 
