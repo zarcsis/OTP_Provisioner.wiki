@@ -92,6 +92,35 @@ These came out of upstream's code and documentation and the station's own builds
   refused-second-stage detection has nothing to detect on a CM4, and a slow start there must not count as a refusal:
   the page arms it only when the manifest names a recovery variant.
 
+## Compute Module 4 on hardware (2026-11-11, `8726622b`, phases 1-2)
+
+* **The kernel picks the table-based AES on a CPU without AES instructions.** `aes-neon-bs` was in the initramfs, but
+  nothing loaded it, and `xts(aes)` came out as `xts(ecb(aes-arm64))`: not constant-time, with untrusted apps on the
+  same CPU. Every station image now loads `aes_neon_bs` in its initramfs (`otp-aes`) before cryptroot, and dm-crypt
+  takes the higher-priority `xts-aes-neonbs`. Being in the initramfs is not being loaded: check `lsmod`.
+* **A BCM2711 halts through a reset.** After stage 3's `shutdown` the module came back as *BCM2711 Boot* while
+  nRPIBOOT was low: the boot ROM takes the USB path before the bootloader's halt runs. `POWER_OFF_ON_HALT` is not the
+  cause (on a BCM2711 it acts only with `WAKE_ON_GPIO=0`). The page now says what happens.
+* **Spectre v2 and speculative store bypass are unmitigated** without EL3 firmware: the Raspberry Pi armstub of a
+  BCM2711 has none, a Pi 5 boots through Arm Trusted Firmware. Debian's `arm-trusted-firmware` has an rpi4 build; the
+  station can put it in (`builds.image.cm4_tfa`), off until confirmed on a module.
+* **A module can come with a device key in OTP.** The gadget exported one in the open run that nobody had generated
+  on this station. The flow exports an existing key as it is; the record now keeps the key's origin, and the page
+  warns: whoever generated it may hold a copy.
+* **Raspberry Pi's archive moves between image releases.** On 2026-11-04 libcamera went to 0.8, and the 2026-10-06
+  release's `libcamera0.7` (which needs `libcamera-ipa` of its own version) could no longer be installed: the station
+  image stopped building. The package layer leaves libcamera's soname package to its dependencies now. An `apt-get
+  install -s` of the whole set in an arm64 container with Raspberry Pi's archive shows such a break in minutes.
+
+## macOS as a station host (2026-11-11)
+
+* **A native arm64 engine needs no qemu.** The station required a `qemu-aarch64` binfmt entry and would have
+  registered qemu for the engine's own architecture on Apple Silicon; it now accepts an arm64 engine as it is.
+* **A host bind mount may refuse to punch holes.** `cp --sparse=always` into `/out` failed on macOS with OrbStack
+  ("error deallocating"); `build.sh` falls back to `--sparse=auto`.
+* **Tests that run the station's shell code need GNU tools and bash 4** (Debian's dialect); on macOS they skip with a
+  hint, and the e2e runner takes the server's default work dir.
+
 ## First boot and the image
 
 * **A first boot cut short lost Wi-Fi and SSH for good** (2026-10-06). The board was unplugged during cloud-init; its

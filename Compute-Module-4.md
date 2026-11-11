@@ -5,9 +5,10 @@ scenarios and through the same three stages. The board's family comes from the b
 [`otp_server/boards.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/boards.py) is the one
 place that knows what differs between the two; everything on this page follows from it.
 
-> **No real CM4 has been provisioned yet.** The support is written and checked without a module: the test suites,
-> the page self-test, real builds of every artifact and the end-to-end runner on them with a mock CM4. What a first
-> run on a module must confirm is listed under [What is verified, and what is not](#what-is-verified-and-what-is-not).
+> **On hardware since 2026-11-11:** phases 1 and 2 of the [test plan](Compute-Module-4-Test-Plan) (the open
+> scenario, the first boot, the sandboxed apps) passed on a real CM4, `8726622b`. The secure scenario has not run on a
+> module yet. What is confirmed and what is not is listed under
+> [What is verified, and what is not](#what-is-verified-and-what-is-not).
 
 The secure scenario on a CM4 is **weaker than on a Pi 5**. The differences and what a product would need are under
 [Security: the same chain, three weaker links](#security-the-same-chain-three-weaker-links).
@@ -34,7 +35,7 @@ Any other SoC is refused at connect, before the server hears of it.
 | SoC, CPU | BCM2712, 4 × Cortex-A76 | BCM2711, 4 × Cortex-A72 |
 | AES instructions | yes | **no** |
 | Boot ROM on USB | `0a5c:2712`, *BCM2712 Boot* | `0a5c:2711`, *BCM2711 Boot* |
-| Into RPIBOOT | hold the power button, plug USB-C | fit the nRPIBOOT jumper (**J2** on the CM4 IO Board), connect the USB device port, power on |
+| Into RPIBOOT | hold the power button, plug USB-C | pull nRPIBOOT low (jumper **J2** on the CM4 IO Board; the **BOOT switch** on carriers such as the Waveshare CM4-NANO-B), connect the USB device port, power on |
 | Back into RPIBOOT after stage 1 | `set_reboot_order=0x3` in stage 1's `config.txt` | the jumper stays fitted (`set_reboot_order` is BCM2712-only) |
 | Second stage | `bootcode5.bin`: plain or counter-signed, by the OTP state | `bootcode4.bin`: always the plain `recovery.bin` |
 | EEPROM image | 2 MiB, rpi-eeprom `firmware-2712` | 512 KiB, rpi-eeprom `firmware-2711` |
@@ -43,7 +44,8 @@ Any other SoC is refused at connect, before the server hears of it.
 | ext4 block size of the station image | 16 KiB | 4 KiB |
 | rpi-image-gen device layer, device class | `rpi5`, `pi5` | `rpi-cm4`, `cm4` |
 | Storage | SD card | eMMC (a CM4 Lite: SD card); `mmcblk0` either way |
-| End of stage 3 (`shutdown`) | powers off | halts (a CM4 has no power-off circuit of its own) |
+| End of stage 3 (`shutdown`) | powers off | shuts down; while nRPIBOOT is low it comes straight back as *BCM2711 Boot* (a BCM2711 halts through a reset, and the ROM takes the USB boot path first) |
+| Armstub (EL3 firmware) | Arm Trusted Firmware, in the Pi 5's boot firmware | the Raspberry Pi stub, no EL3 services; Arm Trusted Firmware optional (`builds.image.cm4_tfa`) |
 | Station images | `clear`, `crypt` | `cm4-clear`, `cm4-crypt` |
 | Gadget target (`builds.gadget.targets`) | `pi5-family` (or `pi5`, `cm5`, `500`) | `cm4` (or `pi4-family`) |
 
@@ -90,15 +92,18 @@ Any other SoC is refused at connect, before the server hears of it.
 * The board's boot slot is made by `boot-slot.sh` with `BOARD=cm4`: the partition must hold `kernel8.img`,
   `start4.elf` and `fixup4.dat`, a signed `boot.img` is made with `rpi-make-boot-image -b cm4`, and its `start4*.elf`
   must know `lock_device_private_key` (below).
-* `erase` is a secure discard of the eMMC; how long it takes there is not known yet.
-* `shutdown` halts the module.
+* `erase` is a secure discard of the eMMC: about 3 s on `8726622b`'s 8 GB.
+* `shutdown` shuts the module down. With nRPIBOOT still low it comes back in RPIBOOT at once, which is expected: the
+  page says so at the end of stage 3.
 
 ## The operator's part
 
 1. **CM4 IO Board:** fit jumper **J2** ("Fit jumper to disable eMMC Boot": nRPIBOOT), connect the board's USB device
    port (micro-USB "USB slave") to the station, and power the board from its own supply. On another carrier: whatever
-   pulls nRPIBOOT low and brings the CM4's USB 2.0 OTG port out. The **EEPROM must not be write-protected**
-   (`EEPROM_nWP` not pulled low).
+   pulls nRPIBOOT low and brings the CM4's USB 2.0 OTG port out. The **Waveshare CM4-NANO-B** (used for `8726622b`)
+   has a **BOOT switch**: on, it pulls nRPIBOOT low and routes the CM4's USB to its USB-C port, which also powers the
+   board; off, USB goes to the Type-A port and the module boots normally, reachable over the network only. The
+   **EEPROM must not be write-protected** (`EEPROM_nWP` not pulled low).
 2. **Connect board**, pick *BCM2711 Boot*. Windows needs the WinUSB package for `0a5c:2711` (`rpiboot_setup.exe`
    installs it; the page header's driver status says whether it is there); Linux a udev rule:
 
@@ -108,15 +113,16 @@ Any other SoC is refused at connect, before the server hears of it.
 
 3. **Provision.** Keep the jumper fitted for **all three stages**: after stage 1 the module comes back in RPIBOOT
    because of it. When the gadget has booted, **Connect fastboot gadget** as on a Pi 5.
-4. After stage 3 the module halts. **Remove the jumper** and power-cycle it: it boots its new OS from eMMC (from the SD
-   card on a CM4 Lite) and sets itself up from the first-boot files. With the jumper still fitted it would come up in
-   RPIBOOT again.
+4. After stage 3 the module shuts down, and while nRPIBOOT is low it comes straight back as *BCM2711 Boot*: that is
+   expected. **Remove the jumper** (switch BOOT off) and power-cycle it: it boots its new OS from eMMC (from the SD card
+   on a CM4 Lite) and sets itself up from the first-boot files.
 
 ## Settings
 
 | Setting | Default | For the CM4 |
 | --- | --- | --- |
 | `builds.image.families` | `pi5`, `cm4` (one per line) | the families the station builds its OS image for, a clear and a crypt image each: four images by default, about 12 minutes each. Stage 3 of a board whose family is not listed waits with a note naming this setting. A station that never sees a CM4 can drop `cm4` and save two builds. |
+| `builds.image.cm4_tfa` | `false` | the CM4 images boot through Arm Trusted Firmware (Debian's `arm-trusted-firmware`, platform rpi4: `bl31.bin` as the armstub, `armstub=bl31.bin`, `enable_gic=1`, `enable_uart=1` under `[cm4]`). It gives the kernel the Spectre v2 / v4 workarounds the Raspberry Pi stub lacks (see (f) below). Off until a module has booted with it ([test plan, phase 2b](Compute-Module-4-Test-Plan#phase-2b-optional-arm-trusted-firmware-on-the-cm4)); switching it rebuilds the cm4 images. |
 | `builds.gadget.targets` | `pi5-family,cm4` | pi-gen-micro targets, **comma-separated** (the station reads spaces as commas: pi-gen-micro splits at commas only, and a space would make it skip the target with a warning). Stage 2 needs one target of the board's family. A sheet that still says `pi5-family` (the old default) is read as the new default. |
 
 The Pi 5 keeps the names it had before families: the `clear` / `crypt` labels, `current-clear.json`, the
@@ -199,10 +205,25 @@ has it. A consequence: **a firmware security update on a locked CM4 needs stage 
 part of the signed `boot.img`.
 
 **(c) No AES instructions.** rpi-image-gen would choose Adiantum (`xchacha12,aes-adiantum-plain64`) for a SoC without
-`hw:crypto`, while the station builds every container in `aes-xts-plain64`; every rendered image config now sets
-`device.luks2_cipher: aes-xts-plain64`. dm-crypt on a CM4 runs the bit-sliced NEON AES. That implementation is
-constant-time, so cache timing is not the concern; speed is: it is noticeably slower than a Pi 5 and costs CPU on
-every disk read and write. Measure it for the drone workload.
+`hw:crypto`, while the station builds every container in `aes-xts-plain64`; every rendered image config sets
+`device.luks2_cipher: aes-xts-plain64`.
+
+Which AES implementation the kernel then uses is not a given. Left to itself it builds `xts(aes)` from the scalar
+`aes-arm64`, which looks bytes up in tables and is **not constant-time**: seen on `8726622b` (`xts(ecb(aes-arm64))`
+in `/proc/crypto`, `aes_neon_bs` not loaded). With untrusted apps on the same CPU that is a cache-timing target. So
+every station image (clear and crypt) and every prepared custom crypt image runs `scripts/init-top/otp-aes` in its
+initramfs: on a CPU without the AES instructions it loads `aes_neon_bs` before cryptroot opens the root, and dm-crypt
+picks the bit-sliced, constant-time `xts-aes-neonbs` (higher priority). On a Pi 5 the script does nothing.
+
+Speed on `8726622b` (`cryptsetup benchmark`, aes-xts 512-bit, encrypt / decrypt): 65.0 / 58.5 MiB/s with
+`xts-aes-neonbs`, 63.8 / 70.2 with the table-based AES; Adiantum would do about 200. Either AES costs CPU on every disk
+read and write; measure it for the drone workload.
+
+**(f) CPU side channels.** On `8726622b` the kernel reports `spectre_v2` and `spec_store_bypass` **Vulnerable**
+(`spectre_v1` mitigated, the rest not affected). The kernel needs EL3 firmware for those mitigations (the SMCCC
+workaround calls), and a BCM2711 starts the kernel through the Raspberry Pi armstub, which has none; a Pi 5 boots
+through Arm Trusted Firmware. For untrusted apps this is a weaker boundary than on a Pi 5. `builds.image.cm4_tfa` puts
+Debian's Arm Trusted Firmware into the CM4 images as the armstub; it is off until a module has booted with it.
 
 Two smaller points:
 
@@ -218,7 +239,8 @@ Two smaller points:
 | Bootloader downgrade with the board's own signed config | possible; `program_arb` not set | EEPROM write protection; `program_arb=1` after hardware tests |
 | Old firmware ignoring `lock_device_private_key` | refused by `check_firmware_lock` | keep the check; pin and record the firmware version |
 | Firmware fixes | need stage 3 again | plan re-provisioning for firmware updates |
-| Software AES | slower dm-crypt, CPU cost | measure for the workload |
+| Software AES | the constant-time `xts-aes-neonbs`, loaded by the initramfs; about 60-70 MiB/s, CPU cost | measure for the workload |
+| Spectre v2, speculative store bypass (untrusted apps) | Vulnerable without EL3 firmware | Arm Trusted Firmware (`builds.image.cm4_tfa`) once confirmed on a module |
 | VideoCore JTAG | open unless `provisioning.jtag_lock` | `program_jtag_lock=1` |
 
 ## Sandboxed apps on a CM4
@@ -235,9 +257,8 @@ differences in non-driver options are `ARM64_16K_PAGES` (BCM2712) and `VA_BITS` 
 
 Differences that matter:
 
-* **CPU side channels.** The Cortex-A72 and the A76 are both affected by Spectre-class issues; what is mitigated
-  depends on the kernel and on the firmware's ARM stub. Check `/sys/devices/system/cpu/vulnerabilities/*` on a CM4
-  and compare with a Pi 5.
+* **CPU side channels.** Without Arm Trusted Firmware the kernel reports the Cortex-A72 vulnerable to Spectre v2 and
+  speculative store bypass ((f) above); an untrusted app could try them against the kernel or other processes.
 * **Resources.** A CM4 has a CPU roughly 2-3 times slower, 1-8 GB of RAM, and software AES on every disk read. The
   limits and the demo's timings were tuned on a Pi 5. On a 1-2 GB module the sum of the apps' `memory=` limits must
   stay below the RAM minus what the system needs; otherwise the host's OOM killer may hit a system service.
@@ -245,7 +266,8 @@ Differences that matter:
   for example). Check an app on both.
 * **The camera stack differs** (Unicam and the VideoCore ISP on the BCM2711, RP1 and the PiSP on the BCM2712): a real
   frame provider must be checked on a CM4.
-* **The apps demo has not run on a CM4.**
+* **The apps demo ran on `8726622b`** (1 GB): probe `23 PASS, 2 INFO, 0 FAIL`, 24-25 detections per 5 s with a mean
+  error of 0.0 px, the detector container at 104 MiB, 689 MiB of 905 still available.
 
 ## What is verified, and what is not
 
@@ -278,16 +300,28 @@ Differences that matter:
   (keyslot 0) against the mock gadget, the registry row `BCM2711` / `cm4` / `c03141`, and the page's last step telling
   the operator the module halted and the jumper must go.
 
+**On hardware, `8726622b` (CM4 Rev 1.1, 1 GB, 8 GB eMMC, Waveshare CM4-NANO-B), 2026-11-10/11:** phases 1 and 2 of
+the [test plan](Compute-Module-4-Test-Plan) passed: stages 1-3 open, the first boot from eMMC with the first-boot files,
+the sandboxed apps. Confirmed there:
+
+* the BCM2711 ROM reports an 8-hex USB serial (`iSerialNumber=3`);
+* the WebUSB timings fit: no retries, no stalls; re-enumeration after stage 1 in about 4 s;
+* the gadget's cut-down `start4cd.elf` answers `getvar:public-key`;
+* `erase:mmcblk0` takes about 3 s;
+* the sandbox probe `23 PASS, 2 INFO, 0 FAIL`.
+
+The run found the table-based AES (fixed: (c)), the unmitigated Spectre v2 / v4 ((f)), the module coming back in
+RPIBOOT after `shutdown` (expected; the page now says so) and a device key already in the module's OTP (the station
+now records a key's origin).
+
 **Not confirmed on hardware:**
 
-* that the BCM2711 ROM reports the 8-hex USB serial the station keys boards by;
-* the WebUSB timings (set against a Pi 5);
-* that the gadget's cut-down `start4cd.elf` (`gpu_mem=16`) serves `rpi-fw-crypto`: `getvar:public-key`, the key
-  export, `oem fwcrypto init`, `oem cryptcheck`. If it does not, the gadget needs the full firmware;
+* that the gadget's cut-down `start4cd.elf` serves the key export, `oem fwcrypto init` and `oem cryptcheck`. If it
+  does not, the gadget needs the full firmware;
 * that the CM4 crypt image unlocks its root at boot (the initramfs carries what it needs; the firmware HMAC through
-  `start4.elf` is what is unproven);
-* how long `erase` takes on eMMC;
-* the sandbox probe on a CM4.
+  `start4.elf` is what is unproven), and that it does so on `xts-aes-neonbs`;
+* Arm Trusted Firmware on a module;
+* the whole secure scenario.
 
 ## How to check a CM4 on hardware
 
@@ -307,7 +341,7 @@ forever.
 | Stage 2 | the gadget appears as `18d1:4e40` with a 16-hex serial ending in the same 8 hex |
 | Stage 3, secure | `getvar:public-key` answers, the key export succeeds, `oem cryptcheck mmcblk0p2` → `keyslot 0` (if these fail, suspect the cut-down firmware) |
 | Stage 3, `erase` | note how long it takes on the eMMC |
-| End of stage 3 | the module halts; with the jumper removed and power cycled it boots its OS |
+| End of stage 3 | the module shuts down (and comes back as *BCM2711 Boot* while nRPIBOOT is low); with nRPIBOOT released and power cycled it boots its OS |
 
 **On the module** (SSH, as root):
 
@@ -319,9 +353,9 @@ forever.
 | `rpi-fw-crypto privkey --key-id 1 --out /tmp/k` | secure: fails (`start4.elf` keeps the key from Linux) |
 | `rpi-fw-crypto pubkey --key-id 1 --out /tmp/pub` | secure: succeeds |
 | `cryptsetup luksDump /dev/mmcblk0p2` | secure: LUKS2, `aes-xts-plain64`, sector 4096 |
-| `grep -A4 'name *: xts(aes)' /proc/crypto` | a NEON driver (expected: `xts-aes-neonbs`), not `xts-aes-ce` as on a Pi 5 |
+| `lsmod \| grep aes_neon_bs`; `grep -A4 'name *: xts(aes)' /proc/crypto` (after `cryptsetup benchmark` on an open module) | `aes_neon_bs` loaded at boot; driver `xts-aes-neonbs` (`xts(ecb(aes-arm64))` is the table-based AES), not `xts-aes-ce` as on a Pi 5 |
 | `cryptsetup benchmark -c aes-xts-plain64 -s 512` | compare with a Pi 5, for the workload's disk throughput |
-| `grep . /sys/devices/system/cpu/vulnerabilities/*` | compare with a Pi 5 |
+| `grep . /sys/devices/system/cpu/vulnerabilities/*` | without Arm Trusted Firmware: `spectre_v2`, `spec_store_bypass` Vulnerable; with it: a mitigation |
 | the sandbox checks of [Sandboxed apps → How to check it](Sandboxed-Apps#how-to-check-it) | as on a Pi 5; the probe's summary `23 PASS, 2 INFO, 0 FAIL` |
 
 The repository README's section "Compute Module 4" is the operator's reference; CLAUDE.md lists the CM4 invariants

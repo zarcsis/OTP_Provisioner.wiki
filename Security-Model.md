@@ -67,7 +67,9 @@ advances, and a secure stage 3 is accepted only with the exported key and `crypt
 | No authentication besides Google on the station | anyone who can reach the port can fetch signed files | TLS, authentication, the server elsewhere |
 | CM4: the boot ROM runs any Raspberry Pi-signed second stage | with physical access and RPIBOOT a locked module's EEPROM can be reflashed: a denial of service, or a downgrade to an older Raspberry Pi-signed bootloader with the board's own signed config | EEPROM write protection (`EEPROM_nWP` low + `eeprom_write_protect=1`), nRPIBOOT not reachable, `program_arb=1` after hardware tests ([Compute Module 4](Compute-Module-4)) |
 | CM4: the key lock and `rpi-fw-crypto` live in `start4*.elf`, taken unpinned from Raspberry Pi's apt repository at build time | old firmware would ignore the lock (the station refuses it); a firmware regression rebuilds nothing; firmware fixes need stage 3 again | pin and record the firmware version |
-| CM4: no AES instructions | dm-crypt runs bit-sliced NEON AES: slower, costs CPU | measure for the workload |
+| CM4: no AES instructions | left to itself the kernel uses the table-based `aes-arm64` (not constant-time); the station's initramfs loads the bit-sliced `aes_neon_bs`, so dm-crypt runs constant-time `xts-aes-neonbs`: slower than a Pi 5, costs CPU | measure for the workload |
+| CM4: no EL3 firmware | the kernel reports Spectre v2 and speculative store bypass Vulnerable: a weaker boundary for untrusted apps | Arm Trusted Firmware as the armstub (`builds.image.cm4_tfa`), once confirmed on a module |
+| A device key that was in OTP before the station exported it | whoever generated it may hold a copy, and the root encrypted with it is only as secret as that copy | the record says so (`device_key_origin: existing`, a warning on the page); do not ship such a board |
 
 ## What a board resists (secure scenario)
 

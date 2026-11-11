@@ -81,7 +81,11 @@ The open scenario is a convenience and will be dropped in the future; the secure
 * **2026-11-09:** Compute Module 4 support written: one gadget for both families, an image pair per family, stage 1
   from `firmware-2711`. Checked without a module: the test suites, the page self-test, real builds of the gadget and
   all four images, the real `stage1.sh` and `boot-slot.sh`, and the end-to-end runner on the real artifacts with a mock
-  CM4 (514 checks over four scenarios); **not on a real CM4 yet**.
+  CM4 (514 checks over four scenarios).
+* **2026-11-11:** the first real Compute Module 4 (`8726622b`) passed the open scenario and the sandboxed apps
+  (phases 1-2 of the [test plan](Compute-Module-4-Test-Plan)); its findings are fixed or answered there: the
+  constant-time AES loaded in the initramfs, optional Arm Trusted Firmware for the CM4, the origin of a device key that
+  was already in OTP, macOS (Apple Silicon) as a station host. The secure scenario on a CM4 is next.
 
 What has not been on hardware yet is listed in [Testing and verification](Testing-and-Verification).
 

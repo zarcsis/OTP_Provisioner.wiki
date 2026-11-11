@@ -107,7 +107,7 @@ Cross-checks that keep two sides honest:
 **Not yet on hardware:** the secure scenario on the updated stack (covered by the suites and the e2e runner); stage 3
 (fastboot) from a custom image and the open custom set (verified with Docker and the suites); the negative tests
 suggested on [Secure boot](Secure-Boot) and [Disk encryption](Disk-Encryption) (a modified `boot.img`, a cloned card);
-**the Compute Module 4 entirely** (below).
+**the secure scenario on a Compute Module 4** (below).
 
 ### Compute Module 4 (2026-11-09)
 
@@ -127,10 +127,16 @@ Written and checked without a module:
   `kernel8.img`, `initramfs8`, `start4.elf` and the key lock);
 * the e2e runner, scenarios A-D on the real artifacts: 514 checks, 0 failed.
 
-Not confirmed on hardware: the BCM2711 ROM's 8-hex USB serial, the WebUSB
-timings, whether the gadget's cut-down `start4cd.elf` serves `rpi-fw-crypto` (key export, `fwcrypto init`,
-`cryptcheck`), the CM4 crypt image unlocking its root, the eMMC erase time, the sandbox probe. The first run on a
-module follows the [Compute Module 4 test plan](Compute-Module-4-Test-Plan).
+**On hardware, 2026-11-10/11:** phases 1 and 2 of the [Compute Module 4 test plan](Compute-Module-4-Test-Plan)
+passed on `8726622b` (CM4 Rev 1.1, 1 GB, 8 GB eMMC), with the station on macOS: the open scenario, the first boot, the
+sandboxed apps (probe `23 PASS, 2 INFO, 0 FAIL`, 24-25 detections per 5 s). Confirmed: the BCM2711 ROM's 8-hex USB
+serial, the WebUSB timings, `getvar:public-key` from the gadget's cut-down `start4cd.elf`, `erase` in about 3 s. The
+run's findings are answered on the test plan page; the fixes (the constant-time AES in the initramfs, the device key's
+origin, optional Arm Trusted Firmware, macOS as a host, the libcamera package fix) are on `master` at `04e4fba`:
+pytest 1282 passed, 3 skipped, the page self-test 657 checks, the e2e runner 514 checks.
+
+Not confirmed on hardware: the gadget's `start4cd.elf` serving the key export, `fwcrypto init` and `cryptcheck`; the
+CM4 crypt image unlocking its root on `xts-aes-neonbs`; Arm Trusted Firmware; the whole secure scenario on a CM4.
 
 Keep a **sacrificial board** for hardware tests: `program_pubkey`, the device key and `program_jtag_lock` are forever.
 

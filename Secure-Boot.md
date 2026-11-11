@@ -184,7 +184,7 @@ The same chain, with these differences (the detail, the risks and what a product
 * **The key lock lives in the OS firmware**, `start4.elf` inside the signed `boot.img`: `boot-slot.sh` checks it
   (`check_firmware_lock`), and a firmware security update on a locked CM4 needs stage 3 again.
 * **No AES instructions**: the station keeps `aes-xts-plain64` (see [Disk encryption](Disk-Encryption)); dm-crypt
-  runs in software on the CM4.
+  runs in software on the CM4, on the constant-time `xts-aes-neonbs` that the initramfs loads (`otp-aes`).
 
 ## Irreversible operations
 
@@ -192,7 +192,7 @@ The same chain, with these differences (the detail, the risks and what a product
 | --- | --- | --- |
 | `program_pubkey=1` (stage 1) | secure, board not yet locked | burns the SHA-256 of the board's RSA public key into OTP; from then on the SoC only runs EEPROM and boot images signed with that key |
 | `program_jtag_lock=1` (stage 1) | secure and `provisioning.jtag_lock`, board not reported locked yet | permanently disables VideoCore JTAG; the board must report `JTAG_LOCKED=1` |
-| device key generation (stage 3) | secure, blank key slot | the firmware generates the device-unique ECDSA P-256 key in OTP; it cannot be changed or erased |
+| device key generation (stage 3) | secure, blank key slot | the firmware generates the device-unique ECDSA P-256 key in OTP; it cannot be changed or erased. A key already in OTP is exported as it is, nothing is generated, and the record marks it `existing` (origin unknown) |
 | `erase` (stage 3) | `provisioning.erase_storage` | wipes the card before the partition table is written |
 
 The page lists each one before it happens and asks the operator to type the board's serial. The open scenario
