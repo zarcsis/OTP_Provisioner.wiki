@@ -112,6 +112,25 @@ These came out of upstream's code and documentation and the station's own builds
   image stopped building. The package layer leaves libcamera's soname package to its dependencies now. An `apt-get
   install -s` of the whole set in an arm64 container with Raspberry Pi's archive shows such a break in minutes.
 
+## The CM4's secure run (2026-11-12, `8726622b`, phases 2b-5)
+
+* **Arm Trusted Firmware overwrote the initramfs.** TF-A's rpi4 platform expands the device tree in place to 1 MiB
+  (`fdt_open_into(dtb, dtb, 0x100000)` in `rpi4_prepare_dtb()`), and the firmware had put the tree 0x61 bytes below
+  the initramfs: "invalid magic at start of compressed archive", no initramfs, no unlocked root. The open image had
+  booted by luck of the layout. The layer pins the tree at 64 MiB (`device_tree_address`); not `device_tree_end`,
+  which could leave TF-A no room at all.
+* **A LUKS2 mapping cannot be resized without the passphrase** when its key is in the kernel keyring, even when the
+  size does not change, and after the unlock the station image locks the firmware HMAC the keyscript needs. The
+  first-boot growth (`otp-growroot`) failed at every boot of a station crypt image, and `rpi-resize` logged
+  `crypt_resize() … Operation not permitted`. The partition now grows in the initramfs before the container is
+  opened, so the mapping is full-size from the start and nothing needs the key afterwards. And Raspberry Pi OS Lite
+  has no `resizepart` (Debian puts it in `util-linux-extra`), which the growth used to tell the kernel the new size:
+  `partx -u -n N` (util-linux) does it now.
+* **An open tab kept the old page** through a station update and drove a whole secure stage 3 with it. The page now
+  compares the station's page version with the one it loaded and asks for a reload.
+* **After a cable pull in stage 3 the gadget is gone**: it runs from RAM. The page's advice ("Provision") could not
+  work; it now says to run stage 2 again.
+
 ## macOS as a station host (2026-11-11)
 
 * **A native arm64 engine needs no qemu.** The station required a `qemu-aarch64` binfmt entry and would have

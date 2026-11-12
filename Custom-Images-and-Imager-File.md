@@ -41,11 +41,13 @@ installed into the image itself. The station loop-mounts it, enters an arm64 chr
    internet access and the image's sources must offer both);
 2. adds the files from
    [`docker/scripts/custom-crypt/`](https://github.com/zarcsis/OTP_Provisioner/tree/master/docker/scripts/custom-crypt):
-   the keyscript `otp-hwkey`, an initramfs hook (adds `rpi-fw-crypto` and the dm-crypt/crypto modules),
-   `otp-growroot` and its unit;
+   the keyscript `otp-hwkey`, an initramfs hook (adds `rpi-fw-crypto` and the dm-crypt/crypto modules), the
+   initramfs scripts `otp-aes` (the constant-time AES on a CPU without AES instructions), `otp-growpart` (grows the
+   root partition before the container is opened; its hook adds `sfdisk`, `blkid`, `partx`) and `otp-hwlock`
+   (locks the firmware HMAC after the unlock), `otp-growroot` and its unit;
 3. writes `/etc/crypttab` (`cryptroot UUID=<the set's LUKS UUID> none luks,initramfs,keyscript=…`), the root in
    `fstab` and `cmdline.txt` on `/dev/mapper/cryptroot` (`init=…/firstboot` removed), `auto_initramfs=1` when
-   `config.txt` loads no initramfs, masks `rpi-eeprom-update.service`;
+   `config.txt` loads no initramfs, masks `rpi-eeprom-update.service` and `rpi-resize.service`;
 4. runs `update-initramfs -u -k all` with `MODULES=most` for that run only;
 5. checks the result (every initramfs on the boot partition has the keyscript, `rpi-fw-crypto`, the crypttab with
    that UUID and the modules) and requires the root to pass `e2fsck`.
@@ -118,8 +120,9 @@ first partition at the set's alignment), laid out the way `rpi-fastbootd` lays o
 
 **How it is made:** `ImageBuilder.imager_image` builds the same per-board pieces stage 3 serves (the signed slot, the
 container); `GET …/imager-image/<name>` streams the disk assembled from the sparse pieces on the fly (sparse expansion
-while streaming, gaps read as zeros, nothing written to disk). The root partition is only as large as the container;
-`otp-growroot` grows partition, mapping and file system to the whole card at the first boot.
+while streaming, gaps read as zeros, nothing written to disk). The root partition is only as large as the
+container; at the first boot the initramfs grows it to the whole card before it opens the container (`otp-growpart`),
+and `otp-growroot` grows the file system.
 
 **The rule:** the file carries exactly what stage 3 carries (ciphertext, signed boot files, first-boot files) and
 nothing the page may not see. Write it with Raspberry Pi Imager (*Use custom*, no OS customisation: the boot files

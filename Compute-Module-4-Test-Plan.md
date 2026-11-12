@@ -1,24 +1,130 @@
 # Compute Module 4 test plan
 
 The procedure for the first run of the station on a real Compute Module 4, written on 2026-11-09 and revised on
-2026-11-11 after phases 1 and 2. What differs on a CM4 and why is on [Compute Module 4](Compute-Module-4); this page is
-the checklist to work through with a module on the bench.
+2026-11-11 (after phases 1-2) and 2026-11-12 (after phases 2b-5). What differs on a CM4 and why is on
+[Compute Module 4](Compute-Module-4); this page is the checklist to work through with a module on the bench.
 
-## Status: phases 1 and 2 passed
+## Status: every required phase passed; TF-A on the secure image to re-test
 
-The first module, `8726622b` (CM4 Rev 1.1, 1 GB RAM, 8 GB eMMC, wireless, on a Waveshare CM4-NANO-B carrier), passed
-phases 1 and 2 on 2026-11-10/11, with the station on macOS (Apple Silicon, OrbStack) at `66c3966`. Report:
-`OTP_CM4_test_2026-11-11`.
+The first module, `8726622b` (CM4 Rev 1.1, 1 GB RAM, 8 GB eMMC, wireless, on a Waveshare CM4-NANO-B carrier), went
+through the plan with the station on macOS (Apple Silicon, OrbStack). Reports: `REPORT.md` (phases 1-2, `66c3966`,
+2026-11-10/11) and `REPORT-2-phases-2b-5.md` (phases 2b-5, `04e4fba`, 2026-11-11/12).
 
-Confirmed on hardware there:
+* **Phases 1 and 2 (open)** passed: stages 1-3, the first boot, the sandboxed apps (probe `23 PASS, 2 INFO, 0 FAIL`,
+  24-25 detections per 5 s).
+* **Phase 3 (secure)** passed: signed EEPROM, `program_pubkey`, the signed gadget, the key export through the
+  cut-down `start4cd.elf` (the module already held a key: origin `existing`), the station-built LUKS2 root with
+  `cryptcheck` keyslot 0, an unattended boot unlocking the root through the firmware HMAC.
+* **Phase 4 (locked module)** passed: `SIGNED_BOOT=1`, `privkey` refused, `pubkey` = the registry's, LUKS2
+  `aes-xts-plain64` on `xts-aes-neonbs` (80.8 MB/s through dm-crypt, 87.1 MB/s raw), `poweroff` holding.
+* **Phase 5** passed every required case: stage 3 again on the locked module (no second key export), the cable
+  pulled during stage 3, nRPIBOOT released too early (the page's side), and the Pi 5 regression run (`d49c6c2e`).
+* **Phase 2b (Arm Trusted Firmware)**: it booted the open image (Spectre v2 mitigated, speculative store bypass not
+  affected), but broke the secure image (F10: TF-A wrote over the initramfs). Fixed in the station since; the
+  re-test is the last open item (below).
 
-* the BCM2711 ROM reports an 8-hex USB serial (`iSerialNumber=3`, `8726622b`);
-* the WebUSB timings fit: no "still attached" retries, no stalls;
-* the gadget's cut-down `start4cd.elf` answers `getvar:public-key`;
-* `erase:mmcblk0` takes about 3 s on that eMMC;
-* the sandboxed apps run as on a Pi 5: probe `23 PASS, 2 INFO, 0 FAIL`, 24-25 detections per 5 s, mean error 0.0 px.
+## Answers to the report of 2026-11-12
 
-Phases 3, 4 and 5 and the Pi 5 regression run have not started.
+**Update the station** to `master` at `48a4cb9`, then **reload every open tab of the page** (Ctrl+F5) and rebuild
+all four images (**Server builds → Rebuild**): the station layers changed (F10, the growth of the encrypted root).
+The tools image and the gadget are unchanged. Custom images you prepared need preparing again (new initramfs scripts).
+From this version on, a tab that was open during an update shows *"The station was updated after this page was
+loaded"* and keeps Connect board and Provision disabled until it is reloaded (see Q10).
+
+### Your questions
+
+**Q6. F10, TF-A and the initramfs.** Your analysis is right, and TF-A's source confirms it:
+`rpi4_prepare_dtb()` (`plat/rpi/rpi4/rpi4_setup.c`, v2.12) runs `fdt_open_into(dtb, dtb, 0x100000)` on the device
+tree in place. libfdt then lays the tree out again right after its old end, and TF-A adds the PSCI node, the CPUs'
+enable methods and its reserved memory, so up to 1 MiB after the tree's start is written. With the tree 0x61 bytes
+below the initramfs, the initramfs lost its first bytes. The open image booting was luck of the layout.
+
+* The fix, in layer `otp-tfa-rpi4`: `device_tree_address=0x4000000` in the `[cm4]` block. The firmware then loads the
+  tree at 64 MiB. Your UART log shows the kernel at `0x200000` with about 26 MiB of code and data, and the initramfs
+  at the top of RAM (`0x2dc92000` on 1 GB), so the megabyte after the tree is free.
+* Not `device_tree_end`: if the firmware padded the tree up to it, `fdt_open_into` would have no room left
+  (`-FDT_ERR_NOSPACE`), TF-A would skip the PSCI patch, and the kernel would boot without TF-A's reserved memory.
+* Not `initramfs … followkernel`: the tree could then sit at the top of RAM, and the megabyte after it would be
+  VideoCore memory.
+* `builds.image.cm4_tfa` stays off by default until the re-test below passes.
+
+**Re-test (stages 2-3 on the locked module, UART on):**
+
+1. `builds.image.cm4_tfa` = true; **Rebuild** the image. The CM4 image's `config.txt` ends with the `[cm4]` block
+   including `device_tree_address=0x4000000`.
+2. BOOT on; **Run** stage 2, **Connect fastboot gadget**, **Run** stage 3.
+3. BOOT off, power-cycle. UART: `Device tree loaded to 0x4000000`, the `BL31:` banner, then the kernel; **no**
+   "invalid magic at start of compressed archive", **no** "CRC check failed"; `Freeing initrd memory`, the root
+   unlocked with no prompt, SSH.
+4. `dmesg | grep -i psci`, the two vulnerability lines, `nproc`, the sandbox probe, `poweroff` with BOOT off: as in
+   phase 2b on the open image.
+5. If it fails: the UART log, `cm4_tfa` = false, rebuild, stages 2-3 again.
+
+**Q7. Phase 5 on the locked module.** Right as you did it: the cable pull and the early nRPIBOOT release matter most
+on a locked module, and the station's recovery (stage 2 with the board's own gadget, no second key export) is only
+exercised there. No need to repeat them on an open module. The open stage-1 cable pull stays optional, on a second
+module only.
+
+**Q8. `HMAC_LOCKED` after the boot.** Intended. rpi-image-gen's cryptroot initramfs locks it after it has unlocked
+the root: `scripts/local-premount/20-rpi-hwlock` runs `rpi-fw-crypto set-key-status 1 HMAC_LOCKED`
+(`KEY_LOCKS="1:HMAC_LOCKED"` in `/etc/rpi/cryptroot.conf`), until the next boot. The running system then cannot
+derive the root's LUKS key through the firmware either (the raw key it never could: `lock_device_private_key=1`).
+Custom crypt images now do the same (`otp-hwlock`).
+
+It also explains Q9, and a bug the station had (see "Found on our side" below).
+
+**Q9. `crypt_resize() … Operation not permitted`.** `rpi-resize` (which the station image enabled, as pi-gen does)
+runs systemd-growfs, which first tries to resize the dm-crypt mapping. `cryptsetup resize` of a LUKS2 mapping whose
+key is in the kernel keyring asks for the passphrase even when there is nothing to do (checked in a container), and
+the running system has neither the passphrase nor, after the lock, the HMAC. It then grew the file system anyway.
+The station now masks `rpi-resize` on crypt images; `otp-growroot` grows the file system.
+
+**Q10. No warning about the existing key in the page log.** The page you used was the previous release: its log ends
+stage 3 with "the board is halted: remove the nRPIBOOT jumper (it would boot into RPIBOOT again)", the text before
+`04e4fba`. The tab had been opened before the station was updated and was not reloaded, so it neither sent the new
+`generated` flag nor logged the warning. The server still recorded the origin as `existing`, because the board had
+reported its public key in phase 1; the board card, drawn after a reload, showed it. Reload the page after every
+update; the station now enforces it (above).
+
+**Q11. `busySettleMs` and the 12.0 s check.** No change needed. After `boot.img` the page sends nothing for 12 s, then
+its next request waits for the board for up to Chrome's ~5 s. So the board has about 17 s, and it answered after
+12.2-12.3 s, with about 5 s to spare (a Pi 5 took 9-13 s). If a gadget or a module ever comes close to 17 s, the pause
+grows; shorter it must not get.
+
+### Your other notes
+
+| Note | Answer | Change |
+| --- | --- | --- |
+| §7 the page waits 90 s for a board whose nRPIBOOT was released | By design; the error says what happened | the plan says so (phase 5) |
+| §7 a pulled cable shows a raw WebUSB message | Agreed; and "Provision" was the wrong advice for stage 3 (the gadget runs from RAM) | the page says: back to RPIBOOT, **Run** stage 2, then stage 3; the server records the same text |
+| §8.1 `crypt_resize` warning | Q9 | `rpi-resize` masked on crypt images |
+| §8.2 `HMAC_LOCKED` | Q8 | custom crypt images lock it too |
+| §8.3 one host name template for both families | Agreed | `{family}` in `image.hostname`; the default is now `{family}-{serial}` (a sheet with the old default `pi5-{serial}` is read as the new one) |
+| §8.5 `dtoverlay=dwc2,dr_mode=host` is under `[cm5]` | Noted, thank you; nothing in the station or this wiki depends on it | - |
+| §8.7 the key warning | Q10 | reload banner |
+| §8.8 the signed gadget's check time | Q11 | - |
+
+### Found on our side while answering
+
+* **`otp-growroot` failed at every boot of a station crypt image.** Its second step ran `cryptsetup resize` (which
+  needs the passphrase, Q9), fell back to the keyscript, and the keyscript failed on the locked HMAC (Q8). The unit
+  stayed failed and ran again at every boot; on your module `systemctl status otp-growroot` most likely shows it
+  (please check and note it). For a board the station flashed this cost nothing (its mapping already fills the
+  partition, and `rpi-resize` grew the file system), but the Imager file of a station crypt image could never grow
+  its mapping to a larger card. Now:
+  * the initramfs grows the root's partition **before** cryptroot opens the container (`otp-growpart`, init-premount),
+    so the LUKS2 mapping opens at the partition's full size and no key is ever needed afterwards;
+  * `otp-growroot` leaves a mapping that fills its partition alone and only grows the file system;
+  * custom crypt images get the same, plus the HMAC lock;
+  * the kernel learns the new partition size through `partx -u` (util-linux): the station image has no
+    `resizepart`, which the old `otp-growroot` called (it is in Debian's `util-linux-extra`). Checked on a loop disk
+    with the real tools: the partition grown before `cryptsetup open`, the mapping opened at the partition's size.
+* To check after the update, on `8726622b` (stages 2-3 again, or the TF-A re-test): `systemctl --failed` empty;
+  `systemctl status otp-growroot` "active (exited)" with "otp-growroot: done: 7.1G root file system" in its log;
+  `/var/lib/otp-station/root-grown` present; no `crypt_resize` line in `journalctl -b`. (`otp-growpart` says nothing
+  on a board the station flashed: there is nothing to grow. It acts on a card written from the Imager file, which
+  an eMMC module cannot take.)
+
 
 ## Answers to the report of 2026-11-11
 
@@ -110,8 +216,9 @@ diagnosed. Capture:
 This plan takes the station's Compute Module 4 support from "checked without a module" to "confirmed on hardware":
 five phases on one sacrificial eMMC CM4, open scenario first, the irreversible secure scenario only after it passes.
 
-**Station under test:** `master` at `04e4fba` (2026-11-11), gadget built for `pi5-family,cm4`, images `cm4-clear`
-and `cm4-crypt` (rpi-image-gen v2.9.0, kernel `6.18.60+rpt-rpi-v8`). Phases 1 and 2 ran on `66c3966`.
+**Station under test:** `master` at `48a4cb9` (2026-11-12), gadget built for `pi5-family,cm4`, images
+`cm4-clear` and `cm4-crypt` (rpi-image-gen v2.9.0, kernel `6.18.60+rpt-rpi-v8`). Phases 1 and 2 ran on `66c3966`,
+phases 2b-5 on `04e4fba`.
 
 **In scope:** stages 1-3 in both scenarios on a CM4 with eMMC; its first boot; the secure chain on the module
 (signed boot, OTP lock, key lock, encrypted root); sandboxed apps; Arm Trusted Firmware (optional); failure paths and
@@ -241,8 +348,14 @@ On a BCM2711 the Raspberry Pi firmware starts the kernel through its own armstub
 kernel then reports the Cortex-A72 vulnerable to Spectre v2 and to speculative store bypass (F5), which matters for
 untrusted apps. A Pi 5 boots through Arm Trusted Firmware. `builds.image.cm4_tfa` = true puts Debian's Arm Trusted
 Firmware (`arm-trusted-firmware` 2.12, platform rpi4, `bl31.bin`) into both CM4 images as the armstub: `armstub=bl31.bin`,
-`enable_gic=1` and `enable_uart=1` under `[cm4]` in `config.txt`. It is off by default until a module has booted with
-it. Nothing here touches OTP: an image that does not boot is replaced by running stages 2-3 again without it.
+`enable_gic=1`, `enable_uart=1` and `device_tree_address=0x4000000` under `[cm4]` in `config.txt` (the last one since
+2026-11-12: TF-A uses the megabyte after the device tree, see F10 in the answers above). It is off by default until a
+module has booted the secure image with it. Nothing here touches OTP: an image that does not boot is replaced by
+running stages 2-3 again without it.
+
+**Status:** on `04e4fba` the open image booted with TF-A (2b.3-2b.6 passed: `PSCIv1.1`, `spectre_v2` "Mitigation:
+Branch predictor hardening, BHB", `spec_store_bypass` "Not affected", probe 23/2/0, `poweroff` holding); the secure
+image did not (F10). The re-test of the secure image with `device_tree_address` is in the answers of 2026-11-12.
 
 | Step | Action | Expected |
 | --- | --- | --- |
@@ -316,8 +429,8 @@ To repeat stages, use the **Run** button of each stage: **Run** on stage 2, then
 | Case | How | Expected |
 | --- | --- | --- |
 | **Stage 3 again on the locked module** (required) | nRPIBOOT low; **Run** on stage 2, **Connect fastboot gadget**, **Run** on stage 3 | the gadget's signed `boot.img` carries `otp_keyexport=off`; no key export (the station holds the key, the page checks `getvar:public-key` against it); `cryptcheck` keyslot 0; the module boots |
-| **Cable pulled during stage 3 flashing** (required) | pull the USB cable while pieces are flashed; replug, power-cycle with nRPIBOOT low | the page reports the disconnect; **Run** on stages 2 and 3 again finishes |
-| **nRPIBOOT released too early** (required) | remove J2 / switch BOOT off after stage 1, before stage 2 | the module boots from eMMC instead of RPIBOOT; the page waits; nRPIBOOT low again and a power-cycle let stage 2 continue |
+| **Cable pulled during stage 3 flashing** (required) | pull the USB cable while pieces are flashed; replug, power-cycle with nRPIBOOT low | the page says the board was disconnected during stage 3 and that the gadget (it runs from RAM) is gone: **Run** stage 2, then stage 3 again; that finishes |
+| **nRPIBOOT released too early** (required) | remove J2 / switch BOOT off right after stage 1 (within about 1 s of "Stage 1 done", before the recovery's reset), before stage 2 | the module boots from eMMC instead of RPIBOOT; the page waits **90 s** for it in RPIBOOT, then stops with "timed out after 90 s waiting for board … to re-enumerate (RPIBOOT)"; nRPIBOOT low again, a power-cycle and **Run** on stage 2 continue |
 | Cable pulled during an **open** stage 1 | pull it while `pieeprom.bin` is sent | the page reports the disconnect; a power-cycle with nRPIBOOT low and **Run** on stage 1 repeat it cleanly. Never on purpose in the secure scenario except on a second sacrificial module (the assumed-lock path) |
 | CM4 Lite (optional) | phases 1 and 3 on a CM4 Lite with an SD card | as on the eMMC module, storage `mmcblk0` = the SD card; then the Imager file for the locked Lite written to its card in a reader boots |
 | Imager file on the locked eMMC module | ask for the image file on its board card | the station prepares it, but its note says an eMMC module cannot take it (run stage 3 again) |
@@ -372,6 +485,8 @@ and the next action.
 | Locked module stops at the `(initramfs)` prompt | the firmware HMAC through `start4.elf`, `block-device-id` or the keyscript fails on the CM4 | at the prompt: `/usr/lib/cryptsetup/keyscripts/hwkey`, `rpi-fw-crypto` and `block-device-id` by hand, note errors; unlock with the recovery passphrase (keyslot 1, derived on the station from the board's `device_secret`) to inspect; report |
 | `xts(aes)` driver `xts(ecb(aes-arm64))` on the new image | `otp-aes` did not load `aes_neon_bs` | `dmesg \| grep otp-aes`; `lsinitramfs /boot/firmware/initramfs8 \| grep -e otp-aes -e aes-neon-bs`; report |
 | No kernel after TF-A (phase 2b) | `bl31.bin`, the armstub settings or the device tree TF-A patches | UART log; `cm4_tfa` back to false, rebuild, stages 2-3 again |
+| With TF-A: "invalid magic at start of compressed archive", "Waiting for root device" | TF-A wrote over the initramfs (F10): the device tree sits right below it | `config.txt` (in `boot.img` on a locked module) must have `device_tree_address=0x4000000` under `[cm4]`; UART "Device tree loaded to 0x4000000" |
+| `otp-growroot.service` failed | an old station image: `cryptsetup resize` needs the key, the HMAC is locked | update the station (`otp-growpart`), rebuild, stages 2-3 again |
 | Module reboots on `poweroff` with BOOT off | the halt path through the bootloader does not hold on this carrier | record the UART log of the halt; report |
 | Apps fail on the CM4 only | memory limits above RAM, page size, AppArmor | `aa-status`, `journalctl -u 'vn-app-*'`, `free -m`; compare with phase 2 of a Pi 5 |
 | Disk I/O slow, CPU busy | software AES (no AES instructions) | record phase 4's numbers; a product decision, not a defect |
@@ -383,15 +498,17 @@ change and a repeat of its phase.
 
 - [x] Phase 1 and phase 2 passed on an eMMC CM4 (open scenario), the sandbox probe at 0 FAIL (`8726622b`,
   2026-11-11)
-- [ ] Phase 2 AES row on the rebuilt image: `xts-aes-neonbs`
-- [ ] Phase 2b decided: TF-A boots (`cm4_tfa` stays on) or it does not (off, reported)
-- [ ] Phase 3 passed: the module locked to its key, its device key exported, `cryptcheck` keyslot 0
-- [ ] Phase 4 passed: unattended boot with the root unlocked, `privkey` refused, `pubkey` matching the registry,
-  `xts-aes-neonbs` in use, `poweroff` holds
-- [ ] Phase 5 required cases passed: stage 3 again on the locked module, the cable pulled in stage 3, nRPIBOOT
-  released too early, the Pi 5 regression run
-- [ ] Measurements filled in, CM4 and Pi 5
-- [ ] README, CLAUDE.md and the wiki status updated with the board serial and the date
+- [x] Phase 2 AES row on the rebuilt image: `xts-aes-neonbs` (2026-11-11, `04e4fba`)
+- [ ] Phase 2b decided: TF-A boots the **secure** image with `device_tree_address` (`cm4_tfa` stays on) or it does
+  not (off, reported). The open image booted (2026-11-11); the secure one broke before the fix (F10)
+- [x] Phase 3 passed: the module locked to its key, its device key exported, `cryptcheck` keyslot 0 (2026-11-12)
+- [x] Phase 4 passed: unattended boot with the root unlocked, `privkey` refused, `pubkey` matching the registry,
+  `xts-aes-neonbs` in use, `poweroff` holds (2026-11-12)
+- [x] Phase 5 required cases passed: stage 3 again on the locked module, the cable pulled in stage 3, nRPIBOOT
+  released too early (the page's side), the Pi 5 regression run (`d49c6c2e`) (2026-11-12)
+- [x] Measurements filled in, CM4 and Pi 5 (report 2, §9)
+- [x] README, CLAUDE.md and the wiki status updated with the board serial and the date (2026-11-12)
+- [ ] After the update: `otp-growroot` active, no `crypt_resize` warning (answers of 2026-11-12)
 
 Afterwards, a separate decision: product hardening for CM4 deployments (hardware EEPROM write protection with
 `eeprom_write_protect=1`, `program_arb=1`, `program_jtag_lock=1`), and whether a module with a device key of unknown

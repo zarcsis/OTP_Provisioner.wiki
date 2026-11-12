@@ -87,6 +87,8 @@ Cross-checks that keep two sides honest:
 * the gadget's allowlist (`otp-station.patch`) against what `js/fastboot.js` sends
   (`test_fastbootd_patch_allows_what_the_page_sends`);
 * `otp-growroot` byte-equal in `docker/scripts/custom-crypt/` and inlined in `image/layer/otp-rpios-setup.yaml`;
+  `otp-aes` and `otp-growpart` (script and hook) byte-equal in `custom-crypt/` and the layer's initramfs-tools files
+  (which git must keep executable);
 * the keyscript `otp-hwkey` gives the same bytes as `hwkey` + `luks_key()`;
 * `luks_encrypt.py` against a dm-crypt test vector;
 * `image/example.yaml` and `image/example-cm4.yaml` against the configs the server generates for the default
@@ -135,8 +137,16 @@ run's findings are answered on the test plan page; the fixes (the constant-time 
 origin, optional Arm Trusted Firmware, macOS as a host, the libcamera package fix) are on `master` at `04e4fba`:
 pytest 1282 passed, 3 skipped, the page self-test 657 checks, the e2e runner 514 checks.
 
-Not confirmed on hardware: the gadget's `start4cd.elf` serving the key export, `fwcrypto init` and `cryptcheck`; the
-CM4 crypt image unlocking its root on `xts-aes-neonbs`; Arm Trusted Firmware; the whole secure scenario on a CM4.
+**On hardware, 2026-11-11/12:** phases 2b-5 on the same module at `04e4fba`: the secure scenario (signed EEPROM,
+`program_pubkey`, the key export and `cryptcheck` through the cut-down `start4cd.elf`, an unattended boot unlocking
+the root through the firmware HMAC, `privkey` refused, the root on `xts-aes-neonbs`), every required failure path,
+and a new Pi 5 (`d49c6c2e`) as the open regression run. The fixes of that run (Arm Trusted Firmware's device tree,
+the encrypted root's growth in the initramfs, the reload banner, the stage-3 disconnect text, `{family}` in the host
+name) are on `master` at `48a4cb9`: pytest 1292 passed, 3 skipped, the page self-test 665 checks, the e2e runner
+514 checks.
+
+Not confirmed on hardware: Arm Trusted Firmware on the secure image with `device_tree_address`; the first boot of an
+Imager file of a station crypt image (`otp-growpart`, an SD-card board).
 
 Keep a **sacrificial board** for hardware tests: `program_pubkey`, the device key and `program_jtag_lock` are forever.
 

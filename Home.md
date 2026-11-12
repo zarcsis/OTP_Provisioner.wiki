@@ -85,7 +85,11 @@ The open scenario is a convenience and will be dropped in the future; the secure
 * **2026-11-11:** the first real Compute Module 4 (`8726622b`) passed the open scenario and the sandboxed apps
   (phases 1-2 of the [test plan](Compute-Module-4-Test-Plan)); its findings are fixed or answered there: the
   constant-time AES loaded in the initramfs, optional Arm Trusted Firmware for the CM4, the origin of a device key that
-  was already in OTP, macOS (Apple Silicon) as a station host. The secure scenario on a CM4 is next.
+  was already in OTP, macOS (Apple Silicon) as a station host.
+* **2026-11-12:** the same CM4 passed the secure scenario and the failure paths: locked to its key, its root unlocked
+  by its OTP key at every boot, re-provisioned without a second key export; a new Pi 5 passed the regression run. Arm
+  Trusted Firmware broke the secure image (fixed, to be re-tested), and the first-boot growth of the encrypted root
+  now happens in the initramfs.
 
 What has not been on hardware yet is listed in [Testing and verification](Testing-and-Verification).
 

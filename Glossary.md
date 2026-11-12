@@ -23,7 +23,9 @@
 | **CID** | the SD card's identification register, unique per card; part of the LUKS key derivation |
 | **LUKS2 / keyslot** | the Linux disk encryption format; a keyslot holds the volume key wrapped by one passphrase |
 | **`hwkey` / `otp-hwkey`** | the initramfs keyscripts that compute the LUKS key with the firmware HMAC |
-| **`otp-growroot`** | grows the encrypted root (partition, mapping, ext4) to the whole card at first boot |
+| **`otp-growpart`** | initramfs script: grows the encrypted root's partition to the card before cryptroot opens it |
+| **`otp-growroot`** | grows the encrypted root's ext4 (and, where the initramfs did not, partition and mapping) at first boot |
+| **`otp-hwlock`** | initramfs script of custom crypt images: locks the firmware HMAC after the unlock, until reboot |
 | **Fastboot gadget** | the small Linux (pi-gen-micro) the board boots in stage 2, with the station's `rpi-fastbootd` (`18d1:4e40`) |
 | **`otp-keyexport`** | the gadget helper that exports or generates the OTP device key |
 | **`oem cryptcheck`** | the station's fastboot command that checks the board's key against the LUKS container without opening it |

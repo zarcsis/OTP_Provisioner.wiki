@@ -5,9 +5,10 @@ scenarios and through the same three stages. The board's family comes from the b
 [`otp_server/boards.py`](https://github.com/zarcsis/OTP_Provisioner/blob/master/otp_server/boards.py) is the one
 place that knows what differs between the two; everything on this page follows from it.
 
-> **On hardware since 2026-11-11:** phases 1 and 2 of the [test plan](Compute-Module-4-Test-Plan) (the open
-> scenario, the first boot, the sandboxed apps) passed on a real CM4, `8726622b`. The secure scenario has not run on a
-> module yet. What is confirmed and what is not is listed under
+> **On hardware since 2026-11-11:** a real CM4, `8726622b`, passed every required phase of the
+> [test plan](Compute-Module-4-Test-Plan): the open scenario with the sandboxed apps, and on 2026-11-12 the secure
+> scenario (locked to its key, the root unlocked by its OTP key at every boot) and the failure paths. Left: Arm
+> Trusted Firmware on the secure image (fixed after it broke it, not re-tested yet). Details under
 > [What is verified, and what is not](#what-is-verified-and-what-is-not).
 
 The secure scenario on a CM4 is **weaker than on a Pi 5**. The differences and what a product would need are under
@@ -122,7 +123,7 @@ Any other SoC is refused at connect, before the server hears of it.
 | Setting | Default | For the CM4 |
 | --- | --- | --- |
 | `builds.image.families` | `pi5`, `cm4` (one per line) | the families the station builds its OS image for, a clear and a crypt image each: four images by default, about 12 minutes each. Stage 3 of a board whose family is not listed waits with a note naming this setting. A station that never sees a CM4 can drop `cm4` and save two builds. |
-| `builds.image.cm4_tfa` | `false` | the CM4 images boot through Arm Trusted Firmware (Debian's `arm-trusted-firmware`, platform rpi4: `bl31.bin` as the armstub, `armstub=bl31.bin`, `enable_gic=1`, `enable_uart=1` under `[cm4]`). It gives the kernel the Spectre v2 / v4 workarounds the Raspberry Pi stub lacks (see (f) below). Off until a module has booted with it ([test plan, phase 2b](Compute-Module-4-Test-Plan#phase-2b-optional-arm-trusted-firmware-on-the-cm4)); switching it rebuilds the cm4 images. |
+| `builds.image.cm4_tfa` | `false` | the CM4 images boot through Arm Trusted Firmware (Debian's `arm-trusted-firmware`, platform rpi4: `bl31.bin` as the armstub, `armstub=bl31.bin`, `enable_gic=1`, `enable_uart=1`, `device_tree_address=0x4000000` under `[cm4]`). It gives the kernel the Spectre v2 / v4 workarounds the Raspberry Pi stub lacks (see (f) below). Off until a module has booted the secure image with it ([test plan, phase 2b](Compute-Module-4-Test-Plan#phase-2b-optional-arm-trusted-firmware-on-the-cm4)); switching it rebuilds the cm4 images. |
 | `builds.gadget.targets` | `pi5-family,cm4` | pi-gen-micro targets, **comma-separated** (the station reads spaces as commas: pi-gen-micro splits at commas only, and a space would make it skip the target with a warning). Stage 2 needs one target of the board's family. A sheet that still says `pi5-family` (the old default) is read as the new default. |
 
 The Pi 5 keeps the names it had before families: the `clear` / `crypt` labels, `current-clear.json`, the
@@ -223,7 +224,12 @@ read and write; measure it for the drone workload.
 (`spectre_v1` mitigated, the rest not affected). The kernel needs EL3 firmware for those mitigations (the SMCCC
 workaround calls), and a BCM2711 starts the kernel through the Raspberry Pi armstub, which has none; a Pi 5 boots
 through Arm Trusted Firmware. For untrusted apps this is a weaker boundary than on a Pi 5. `builds.image.cm4_tfa` puts
-Debian's Arm Trusted Firmware into the CM4 images as the armstub; it is off until a module has booted with it.
+Debian's Arm Trusted Firmware into the CM4 images as the armstub. On `8726622b` it booted the open image and fixed both
+lines (`spectre_v2`: "Mitigation: Branch predictor hardening, BHB"; `spec_store_bypass`: "Not affected"). On the
+secure image it broke the boot: TF-A expands the device tree in place to 1 MiB (`fdt_open_into(dtb, dtb, 0x100000)` in
+`rpi4_prepare_dtb()`), and the firmware had put the tree 0x61 bytes below the initramfs, whose start TF-A then
+overwrote. The layer now pins the tree at 64 MiB (`device_tree_address=0x4000000`); the setting stays off until the
+secure image has booted with it.
 
 Two smaller points:
 
@@ -300,9 +306,27 @@ Differences that matter:
   (keyslot 0) against the mock gadget, the registry row `BCM2711` / `cm4` / `c03141`, and the page's last step telling
   the operator the module halted and the jumper must go.
 
-**On hardware, `8726622b` (CM4 Rev 1.1, 1 GB, 8 GB eMMC, Waveshare CM4-NANO-B), 2026-11-10/11:** phases 1 and 2 of
-the [test plan](Compute-Module-4-Test-Plan) passed: stages 1-3 open, the first boot from eMMC with the first-boot files,
-the sandboxed apps. Confirmed there:
+**On hardware, `8726622b` (CM4 Rev 1.1, 1 GB, 8 GB eMMC, Waveshare CM4-NANO-B), 2026-11-10/12:** every required
+phase of the [test plan](Compute-Module-4-Test-Plan) passed.
+
+Phases 1-2 (open, `66c3966`): stages 1-3, the first boot from eMMC with the first-boot files, the sandboxed apps.
+Phases 3-5 (secure, `04e4fba`):
+
+* signed EEPROM and `program_pubkey` (`SECURE_BOOT_PROVISION=success`, our key hash), the signed gadget (its
+  `boot.sig` checked by the bootloader in 12.0 s);
+* the key export through the cut-down `start4cd.elf` (a key that was in OTP before: origin `existing`), `oem fwcrypto
+  init` ("Key already provisioned"), the station-built LUKS2 root (built in 10.8 s on the macOS station), `oem
+  cryptcheck` keyslot 0; about 2 min 15 s for the secure stage 3;
+* an unattended boot: the initramfs unlocks the root through `start4.elf`'s HMAC with no prompt, SSH within about 2
+  minutes; then the HMAC is locked until the next boot (rpi-image-gen's `hwlock`: `0x901`, `HMAC_LOCKED`);
+* `SIGNED_BOOT=1`, `ENABLE_SELF_UPDATE=0`, `privkey` refused ("Key is locked"), `pubkey` = the registry's;
+* the root on `xts-aes-neonbs`: 80.8 MB/s through dm-crypt at about 35 % of 4 cores (raw eMMC 87.1 MB/s);
+* the sandbox probe 23/2/0 on the locked module; `poweroff` with BOOT off leaves it off (`Halt: wake: 0
+  power_off: 1`);
+* stage 3 again on the locked module without a second key export, a cable pulled during stage 3, nRPIBOOT released
+  too early; and an open run of a new Pi 5 (`d49c6c2e`) as the regression.
+
+Also confirmed there:
 
 * the BCM2711 ROM reports an 8-hex USB serial (`iSerialNumber=3`);
 * the WebUSB timings fit: no retries, no stalls; re-enumeration after stage 1 in about 4 s;
@@ -314,14 +338,15 @@ The run found the table-based AES (fixed: (c)), the unmitigated Spectre v2 / v4 
 RPIBOOT after `shutdown` (expected; the page now says so) and a device key already in the module's OTP (the station
 now records a key's origin).
 
+The secure run found Arm Trusted Firmware breaking the secure image (fixed: (f)) and that the station's first-boot
+growth of the encrypted root could not resize its mapping once the HMAC was locked (fixed: the initramfs now grows the
+partition before the container is opened, `otp-growpart`).
+
 **Not confirmed on hardware:**
 
-* that the gadget's cut-down `start4cd.elf` serves the key export, `oem fwcrypto init` and `oem cryptcheck`. If it
-  does not, the gadget needs the full firmware;
-* that the CM4 crypt image unlocks its root at boot (the initramfs carries what it needs; the firmware HMAC through
-  `start4.elf` is what is unproven), and that it does so on `xts-aes-neonbs`;
-* Arm Trusted Firmware on a module;
-* the whole secure scenario.
+* Arm Trusted Firmware on the secure image with `device_tree_address`;
+* the first boot of an Imager file (an SD-card module: `otp-growpart` growing the partition in the initramfs);
+* the station's version from 2026-11-12 on the module (`otp-growroot` active, no `crypt_resize` warning).
 
 ## How to check a CM4 on hardware
 

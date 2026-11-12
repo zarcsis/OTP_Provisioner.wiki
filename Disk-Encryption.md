@@ -129,8 +129,16 @@ board; that is why `cryptcheck` was added (see [Fastboot gadget](Fastboot-Gadget
   `/run`, never a pipe** (bookworm's `rpi-fw-crypto` 20251002 cannot read one and fails without a message; that
   stopped the first custom secure board at the `(initramfs)` prompt). Details on
   [Custom images and the Imager file](Custom-Images-and-Imager-File).
-* **`otp-growroot`** (in every crypt image, station and custom) grows the root at the first boot: the partition when
-  it ends before the card does, the LUKS2 mapping, the ext4 inside.
+* **The root grows to the card at the first boot** (every crypt image, station and custom). The initramfs script
+  `otp-growpart` grows the root's partition **before** cryptroot opens the container (a card written from the
+  Imager file is larger than the file); the LUKS2 data segment is dynamic, so the mapping opens at the partition's
+  full size. `otp-growroot` then grows the ext4 inside. Nothing resizes the mapping later: `cryptsetup resize` of
+  a LUKS2 mapping whose key is in the kernel keyring needs the passphrase even for nothing to do, and the keyscript
+  cannot give it any more (next point). `rpi-resize` is masked on crypt images.
+* **After the unlock the firmware HMAC is locked** until the next boot (`rpi-fw-crypto set-key-status 1
+  HMAC_LOCKED`: rpi-image-gen's `hwlock` in the station image, `otp-hwlock` in custom crypt images). The running
+  system then cannot have the firmware compute the LUKS key either; seen as `0x901 (DEVICE READ_LOCKED HMAC_LOCKED)`
+  on a locked CM4.
 * **`lock_device_private_key=1`** in the signed `config.txt` keeps the raw key away from Linux while `hmac` keeps
   working (see [Secure boot](Secure-Boot); on a CM4 the signed `start4.elf` applies it).
 

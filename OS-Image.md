@@ -18,7 +18,7 @@ setting applies to the next board flashed, with no rebuild; boards provisioned e
 
 | Setting (`image.*`) | On the board |
 | --- | --- |
-| `hostname` (`pi5-{serial}`) | host name, `/etc/hosts`; avahi announces `<name>.local` |
+| `hostname` (`{family}-{serial}`) | host name, `/etc/hosts`; `{serial}` = the board's 8-hex serial, `{family}` = `pi5` or `cm4`; avahi announces `<name>.local` |
 | `timezone`, `keyboard` | `/etc/localtime`, `/etc/default/keyboard` (the console layout the password is typed with; Raspberry Pi OS defaults to `gb`) |
 | `user`, `password_hash` | Raspberry Pi OS renames its first user `pi` to this name and sets the password (stored only as a SHA-512 crypt hash) |
 | `ssh`, `ssh_password_login`, `ssh_authorized_keys` | SSH on at first boot, keys in `~/.ssh/authorized_keys`, password login on or off |
@@ -90,7 +90,7 @@ customize hook (the file does not exist yet): linux-base assembles `/etc/kernel/
 | Variant | Scenario | Difference |
 | --- | --- | --- |
 | `clear` | open | the root as ext4 |
-| `crypt` | secure | rpi-image-gen's encrypted layout (`IGconf_image_pmap=crypt`), `cryptsetup`, the `hwkey` keyscript in the initramfs, `otp-growroot`, `rpi-eeprom-update.service` off; stage 3 replaces the root with the board's own container (see [Disk encryption](Disk-Encryption)) |
+| `crypt` | secure | rpi-image-gen's encrypted layout (`IGconf_image_pmap=crypt`), `cryptsetup`, the `hwkey` keyscript in the initramfs (which locks the firmware HMAC after the unlock), `otp-growpart` in the initramfs and `otp-growroot`, `rpi-eeprom-update.service` off, `rpi-resize.service` masked; stage 3 replaces the root with the board's own container (see [Disk encryption](Disk-Encryption)) |
 
 Each build is collected into an **IDP set**: rpi-image-gen's `image.json` plus Android sparse pieces of at most
 `provisioning.max_piece_size` (256 MiB, the gadget's `max-download-size`), each with its SHA-256. The set's name
