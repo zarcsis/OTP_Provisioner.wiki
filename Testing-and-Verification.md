@@ -145,8 +145,13 @@ the encrypted root's growth in the initramfs, the reload banner, the stage-3 dis
 name) are on `master` at `101be1f` (with the `otp-growroot` fix found on a locked Pi 5): pytest 1292 passed, 3 skipped, the page self-test 665 checks, the e2e runner
 514 checks.
 
-Not confirmed on hardware: Arm Trusted Firmware on the secure image with `device_tree_address`; the first boot of an
-Imager file of a station crypt image (`otp-growpart`, an SD-card board).
+**On hardware, 2026-11-12, the locked Pi 5 `ebbdf4fd` at `101be1f`:** stages 2-3 (the locked path), then the board's
+Imager file written to the same SD card. Stages 2-3: `otp-growroot` grew the file system to the 14.3G mapping
+("done: 14G root file system"). Imager file: `otp-growpart` grew partition 2 from 12730368 to 30007296 sectors in the
+initramfs before cryptroot, the LUKS2 mapping opened at the partition's size, `otp-growroot` grew the file system,
+the HMAC locked after the unlock (`0x901`), cloud-init done, no failed units, no `crypt_resize` warning.
+
+Not confirmed on hardware: Arm Trusted Firmware on the secure image with `device_tree_address`.
 
 Keep a **sacrificial board** for hardware tests: `program_pubkey`, the device key and `program_jtag_lock` are forever.
 

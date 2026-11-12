@@ -345,7 +345,8 @@ partition before the container is opened, `otp-growpart`).
 **Not confirmed on hardware:**
 
 * Arm Trusted Firmware on the secure image with `device_tree_address`;
-* the first boot of an Imager file (an SD-card module: `otp-growpart` growing the partition in the initramfs);
+* the first boot of an Imager file (an SD-card module: `otp-growpart` growing the partition in the initramfs; it did
+  on a locked Pi 5, `ebbdf4fd`, on 2026-11-12);
 * the station's version from 2026-11-12 on the module (`otp-growroot` active, no `crypt_resize` warning).
 
 ## How to check a CM4 on hardware
