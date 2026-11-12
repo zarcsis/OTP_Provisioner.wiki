@@ -142,7 +142,7 @@ pytest 1282 passed, 3 skipped, the page self-test 657 checks, the e2e runner 514
 the root through the firmware HMAC, `privkey` refused, the root on `xts-aes-neonbs`), every required failure path,
 and a new Pi 5 (`d49c6c2e`) as the open regression run. The fixes of that run (Arm Trusted Firmware's device tree,
 the encrypted root's growth in the initramfs, the reload banner, the stage-3 disconnect text, `{family}` in the host
-name) are on `master` at `48a4cb9`: pytest 1292 passed, 3 skipped, the page self-test 665 checks, the e2e runner
+name) are on `master` at `101be1f` (with the `otp-growroot` fix found on a locked Pi 5): pytest 1292 passed, 3 skipped, the page self-test 665 checks, the e2e runner
 514 checks.
 
 Not confirmed on hardware: Arm Trusted Firmware on the secure image with `device_tree_address`; the first boot of an

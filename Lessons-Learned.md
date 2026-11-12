@@ -120,12 +120,16 @@ These came out of upstream's code and documentation and the station's own builds
   booted by luck of the layout. The layer pins the tree at 64 MiB (`device_tree_address`); not `device_tree_end`,
   which could leave TF-A no room at all.
 * **A LUKS2 mapping cannot be resized without the passphrase** when its key is in the kernel keyring, even when the
-  size does not change, and after the unlock the station image locks the firmware HMAC the keyscript needs. The
-  first-boot growth (`otp-growroot`) failed at every boot of a station crypt image, and `rpi-resize` logged
-  `crypt_resize() … Operation not permitted`. The partition now grows in the initramfs before the container is
+  size does not change, and after the unlock the station image locks the firmware HMAC the keyscript needs.
+  `rpi-resize` logged `crypt_resize() … Operation not permitted`, and a station crypt image could never grow its
+  mapping after the first unlock. The partition now grows in the initramfs before the container is
   opened, so the mapping is full-size from the start and nothing needs the key afterwards. And Raspberry Pi OS Lite
   has no `resizepart` (Debian puts it in `util-linux-extra`), which the growth used to tell the kernel the new size:
   `partx -u -n N` (util-linux) does it now.
+* **`otp-growroot` had never done anything on the station image.** It looked for a root named `/dev/mapper/*`; the
+  station image mounts it as `/dev/disk/by-slot/system`, a link to `/dev/dm-N`, so it logged "nothing to do".
+  `rpi-resize` had grown the file system all along, which nobody noticed until it was masked: a locked Pi 5 then
+  kept a 5.9G file system on a 14.3G mapping. Resolve device links before deciding what a device is.
 * **An open tab kept the old page** through a station update and drove a whole secure stage 3 with it. The page now
   compares the station's page version with the one it loaded and asks for a reload.
 * **After a cable pull in stage 3 the gadget is gone**: it runs from RAM. The page's advice ("Provision") could not

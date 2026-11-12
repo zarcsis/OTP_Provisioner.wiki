@@ -25,7 +25,7 @@ through the plan with the station on macOS (Apple Silicon, OrbStack). Reports: `
 
 ## Answers to the report of 2026-11-12
 
-**Update the station** to `master` at `48a4cb9`, then **reload every open tab of the page** (Ctrl+F5) and rebuild
+**Update the station** to `master` at `101be1f` (not `48a4cb9`, see below), then **reload every open tab of the page** (Ctrl+F5) and rebuild
 all four images (**Server builds → Rebuild**): the station layers changed (F10, the growth of the encrypted root).
 The tools image and the gadget are unchanged. Custom images you prepared need preparing again (new initramfs scripts).
 From this version on, a tab that was open during an update shows *"The station was updated after this page was
@@ -106,12 +106,15 @@ grows; shorter it must not get.
 
 ### Found on our side while answering
 
-* **`otp-growroot` failed at every boot of a station crypt image.** Its second step ran `cryptsetup resize` (which
-  needs the passphrase, Q9), fell back to the keyscript, and the keyscript failed on the locked HMAC (Q8). The unit
-  stayed failed and ran again at every boot; on your module `systemctl status otp-growroot` most likely shows it
-  (please check and note it). For a board the station flashed this cost nothing (its mapping already fills the
-  partition, and `rpi-resize` grew the file system), but the Imager file of a station crypt image could never grow
-  its mapping to a larger card. Now:
+* **The first-boot growth of the encrypted root never worked on the station image.** `otp-growroot` looked for a
+  root named `/dev/mapper/*`; the station image mounts it as `/dev/disk/by-slot/system`, so it said "not on a
+  dm-crypt mapping: nothing to do" and stopped (your module's `systemctl status otp-growroot` shows that line).
+  `rpi-resize` grew the file system instead. Had `otp-growroot` reached its second step, it would have failed too:
+  `cryptsetup resize` needs the passphrase (Q9) and the keyscript the locked HMAC (Q8). For a board the station
+  flashed this cost nothing, but the Imager file of a station crypt image could never grow its mapping to a larger
+  card. **Do not use `48a4cb9` for stage 3:** it masked `rpi-resize` while `otp-growroot` still missed the root, and a
+  locked Pi 5 flashed with it kept a 5.9G file system on a 14.3G mapping. Use `101be1f` or later. Now:
+  * `otp-growroot` resolves the root with `readlink -f` (`/dev/dm-N`) and names its mapping from sysfs;
   * the initramfs grows the root's partition **before** cryptroot opens the container (`otp-growpart`, init-premount),
     so the LUKS2 mapping opens at the partition's full size and no key is ever needed afterwards;
   * `otp-growroot` leaves a mapping that fills its partition alone and only grows the file system;
@@ -121,7 +124,8 @@ grows; shorter it must not get.
     with the real tools: the partition grown before `cryptsetup open`, the mapping opened at the partition's size.
 * To check after the update, on `8726622b` (stages 2-3 again, or the TF-A re-test): `systemctl --failed` empty;
   `systemctl status otp-growroot` "active (exited)" with "otp-growroot: done: 7.1G root file system" in its log;
-  `/var/lib/otp-station/root-grown` present; no `crypt_resize` line in `journalctl -b`. (`otp-growpart` says nothing
+  `df -h /` about the size of the mapping (`lsblk`); `/var/lib/otp-station/root-grown` present; no `crypt_resize`
+  line in `journalctl -b`. (`otp-growpart` says nothing
   on a board the station flashed: there is nothing to grow. It acts on a card written from the Imager file, which
   an eMMC module cannot take.)
 
@@ -216,7 +220,7 @@ diagnosed. Capture:
 This plan takes the station's Compute Module 4 support from "checked without a module" to "confirmed on hardware":
 five phases on one sacrificial eMMC CM4, open scenario first, the irreversible secure scenario only after it passes.
 
-**Station under test:** `master` at `48a4cb9` (2026-11-12), gadget built for `pi5-family,cm4`, images
+**Station under test:** `master` at `101be1f` (2026-11-12), gadget built for `pi5-family,cm4`, images
 `cm4-clear` and `cm4-crypt` (rpi-image-gen v2.9.0, kernel `6.18.60+rpt-rpi-v8`). Phases 1 and 2 ran on `66c3966`,
 phases 2b-5 on `04e4fba`.
 
@@ -265,7 +269,7 @@ phase; a UART adapter is what makes a failure diagnosable, and phase 3 requires 
 
 **Station before phase 1:**
 
-1. `git pull` to `04e4fba` or later; `uv run server.py`; signed in to Google.
+1. `git pull` to `101be1f` or later; `uv run server.py`; signed in to Google.
 2. Server builds: tools, gadget (`pi5-family,cm4`), image with `cm4-clear` and `cm4-crypt` all ready;
    `builds.image.families` includes `cm4`.
 3. Windows: the page header's USB driver status shows the WinUSB package for `0a5c:2711` (install
