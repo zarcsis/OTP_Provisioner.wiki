@@ -103,7 +103,8 @@ These came out of upstream's code and documentation and the station's own builds
   cause (on a BCM2711 it acts only with `WAKE_ON_GPIO=0`). The page now says what happens.
 * **Spectre v2 and speculative store bypass are unmitigated** without EL3 firmware: the Raspberry Pi armstub of a
   BCM2711 has none, a Pi 5 boots through Arm Trusted Firmware. Debian's `arm-trusted-firmware` has an rpi4 build; the
-  station can put it in (`builds.image.cm4_tfa`), off until confirmed on a module.
+  station puts it in (`builds.image.cm4_tfa`), on by default since it booted the secure image too (once the device
+  tree was pinned, see below).
 * **A module can come with a device key in OTP.** The gadget exported one in the open run that nobody had generated
   on this station. The flow exports an existing key as it is; the record now keeps the key's origin, and the page
   warns: whoever generated it may hold a copy.
@@ -134,6 +135,18 @@ These came out of upstream's code and documentation and the station's own builds
   compares the station's page version with the one it loaded and asks for a reload.
 * **After a cable pull in stage 3 the gadget is gone**: it runs from RAM. The page's advice ("Provision") could not
   work; it now says to run stage 2 again.
+
+## The TF-A re-test and anti-rollback (2026-11-12/13)
+
+* **A LUKS2 mapping is a whole number of its sectors.** With 4096-byte sectors, a partition whose size past the data
+  offset is not a multiple of 8 leaves the full-size mapping 1-7 sectors short. `otp-growroot` compared sector for
+  sector and would have tried a resize that needs the key at every boot (a tester's review note, F11). Compare in the
+  container's sectors.
+* **A release note is not the binary.** rpi-eeprom 2026-10-23 announces `program_arb=1` for both chips, but the
+  BCM2712 `recovery.bin` of that release names it only in a message; the option itself is missing, and recovery
+  ignores an unknown `config.txt` key without a word. The station looks for the NUL-terminated key in the binary
+  before it sends an irreversible option, and refuses to write an anti-rollback version that a later bootloader of its
+  own (stage 2's `bootfiles.bin`) does not meet.
 
 ## macOS as a station host (2026-11-11)
 
@@ -181,3 +194,9 @@ These came out of upstream's code and documentation and the station's own builds
   timeouts, failures retry every 10 s, and the server starts without Google.
 * **An OAuth app left in *Testing* expires logins after 7 days**: publish it (the `drive.file` scope needs no
   verification).
+* **A hanging Sheets kept the page at "Checking the server…"** (2026-11-12). Google answered the spreadsheet's
+  metadata at once but hung on every cell read (from the station and from another network alike), while the
+  spreadsheet opened in the browser. Each read took 60 s to time out, and every status request queued behind it started
+  one of its own. Requests now wait at most 2 s for Google and the read goes on in the background. A value typed into
+  an empty cell in the browser and removed again brought the API back within minutes; download a copy first, the
+  spreadsheet is the only copy of the boards' keys.

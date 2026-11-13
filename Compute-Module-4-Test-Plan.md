@@ -1,14 +1,15 @@
 # Compute Module 4 test plan
 
 The procedure for the first run of the station on a real Compute Module 4, written on 2026-11-09 and revised on
-2026-11-11 (after phases 1-2) and 2026-11-12 (after phases 2b-5). What differs on a CM4 and why is on
+2026-11-11 (after phases 1-2), 2026-11-12 (after phases 2b-5) and 2026-11-13 (after the TF-A re-test). What differs on a CM4 and why is on
 [Compute Module 4](Compute-Module-4); this page is the checklist to work through with a module on the bench.
 
-## Status: every required phase passed; TF-A on the secure image to re-test
+## Status: every phase passed
 
 The first module, `8726622b` (CM4 Rev 1.1, 1 GB RAM, 8 GB eMMC, wireless, on a Waveshare CM4-NANO-B carrier), went
 through the plan with the station on macOS (Apple Silicon, OrbStack). Reports: `REPORT.md` (phases 1-2, `66c3966`,
-2026-11-10/11) and `REPORT-2-phases-2b-5.md` (phases 2b-5, `04e4fba`, 2026-11-11/12).
+2026-11-10/11), `REPORT-2-phases-2b-5.md` (phases 2b-5, `04e4fba`, 2026-11-11/12) and `REPORT-3-tfa-retest.md` (the
+re-test of the 2026-11-12 fixes, `4a967ba`, 2026-11-12).
 
 * **Phases 1 and 2 (open)** passed: stages 1-3, the first boot, the sandboxed apps (probe `23 PASS, 2 INFO, 0 FAIL`,
   24-25 detections per 5 s).
@@ -19,9 +20,58 @@ through the plan with the station on macOS (Apple Silicon, OrbStack). Reports: `
   `aes-xts-plain64` on `xts-aes-neonbs` (80.8 MB/s through dm-crypt, 87.1 MB/s raw), `poweroff` holding.
 * **Phase 5** passed every required case: stage 3 again on the locked module (no second key export), the cable
   pulled during stage 3, nRPIBOOT released too early (the page's side), and the Pi 5 regression run (`d49c6c2e`).
-* **Phase 2b (Arm Trusted Firmware)**: it booted the open image (Spectre v2 mitigated, speculative store bypass not
-  affected), but broke the secure image (F10: TF-A wrote over the initramfs). Fixed in the station since; the
-  re-test is the last open item (below).
+* **Phase 2b (Arm Trusted Firmware)** passed: the open image on `04e4fba`; the secure image broke there (F10: TF-A
+  wrote over the initramfs) and booted on `4a967ba` with the device tree pinned (Spectre v2 mitigated, speculative
+  store bypass not affected). On by default since 2026-11-13.
+* **The 2026-11-12 fixes on the module** (`4a967ba`): `otp-growroot` done, the file system filling the mapping and the
+  mapping the partition, no `crypt_resize` warning, `HMAC_LOCKED` after the unlock.
+
+## Answers to the report of 2026-11-12, part 3 (the TF-A re-test)
+
+**Update the station** to `master` at `dc5cb9e` or later, reload the page's tabs (Ctrl+F5) and rebuild all four images
+(**Server builds → Rebuild**): `otp-growroot` changed in the station layer (F11 below). Custom crypt images you prepared
+need preparing again (they carry the same script). The tools image and the gadget are unchanged.
+
+**Phase 2b: confirmed, also without UART.** We agree with your reasoning. A root unlocked without a prompt needs an
+intact initramfs (part 2's damaged one ended at "Waiting for root device"), and the `psci` node and enable method in
+the live tree are TF-A's own edit, which `fdt_open_into` could only make with room after the tree. With the two
+mitigation lines and `vcgencmd get_config` showing the pinned address, that is the re-test's pass. The exit criterion is
+ticked, and **`builds.image.cm4_tfa` is now on by default**: a sheet that still holds the `false` earlier versions
+wrote is read as `true` (yours says `true` already); an operator who wants it off writes `false`.
+
+**Run A.** No action: the TF-A and initramfs files are the same in `48a4cb9` and `4a967ba`, and you found the module in
+RPIBOOT right after run B. If the Pi 5 bridge is at hand on a later TF-A boot, a UART log would close it formally; it
+is not required.
+
+**F11: confirmed and fixed** (`d8485f8`). It is less theoretical than it looks. A board the station flashes has its
+root partition up to the card's end (IDP's `expand-to-fit`), and `otp-growpart` leaves such a partition alone. On a
+card whose sector count past the data offset is not a multiple of 8, the full-size mapping then ends 1-7 sectors short,
+and `otp-growroot` would have failed at every boot after a plain stage 3. The cards at hand have MiB-multiple sizes,
+which is why nobody saw it. `otp-growroot` now rounds the size the mapping could have down to the container's sector
+size (`sector size:` of `cryptsetup status`, 512 when it prints none); the tests cover 1, 7 and 8 extra sectors and a
+cryptsetup without the line.
+
+**Two `[cm4]` sections in `config.txt`:** harmless, as you say, and left as they are. The TF-A block is the fragment of
+its own layer, so an image without the layer has none of it.
+
+**New, optional: bootloader anti-rollback (`provisioning.arb`, off by default).** With it on, a secure stage 1 of a CM4
+adds `program_arb=1`. The anti-rollback version of the station's `recovery.bin` (2: its `MFG_VER`, rpi-eeprom
+2026-10-23) goes to OTP, and EEPROM bootloaders of an older version stop booting: the downgrade risk (a) on
+[Compute Module 4](Compute-Module-4#weaker-on-a-cm4). The station refuses the stage if the EEPROM image or stage 2's
+`bootcode4.bin` / `bootmain` (usbboot `firmware/bootfiles.bin`) are older than that, since stage 2 would never boot
+again. The board does not report the version back; the record keeps what was sent. A Pi 5 is not sent it: its
+`recovery.bin` of the same release has no such option, only a message naming it. `stage1.sh` with `program_arb=1` was
+run in the tools image against the real firmware: the CM4 passes with version 2, the Pi 5 and an unsigned run are
+refused.
+
+It is not part of this plan's required items. If you want to try it on `8726622b` (irreversible, but it only raises the
+floor to the current release):
+
+1. `provisioning.arb` = true; BOOT on; UART connected; **Run** stage 1 (the locked path).
+2. The confirmation lists `stage 1: program_arb=1`. UART: `Programming bootmain watermark 2` (or `bootmain watermark
+   already above 2`).
+3. The board card shows **Anti-rollback** "bootloader version 2 sent to OTP (program_arb)", with an `otp` event. Then
+   stages 2-3 and a boot as in phase 4: stage 2's bootloader and the EEPROM's must still boot.
 
 ## Answers to the report of 2026-11-12
 
@@ -353,13 +403,14 @@ kernel then reports the Cortex-A72 vulnerable to Spectre v2 and to speculative s
 untrusted apps. A Pi 5 boots through Arm Trusted Firmware. `builds.image.cm4_tfa` = true puts Debian's Arm Trusted
 Firmware (`arm-trusted-firmware` 2.12, platform rpi4, `bl31.bin`) into both CM4 images as the armstub: `armstub=bl31.bin`,
 `enable_gic=1`, `enable_uart=1` and `device_tree_address=0x4000000` under `[cm4]` in `config.txt` (the last one since
-2026-11-12: TF-A uses the megabyte after the device tree, see F10 in the answers above). It is off by default until a
-module has booted the secure image with it. Nothing here touches OTP: an image that does not boot is replaced by
+2026-11-12: TF-A uses the megabyte after the device tree, see F10 in the answers above). It is on by default since a
+module booted the secure image with it (2026-11-12, `4a967ba`). Nothing here touches OTP: an image that does not boot is replaced by
 running stages 2-3 again without it.
 
 **Status:** on `04e4fba` the open image booted with TF-A (2b.3-2b.6 passed: `PSCIv1.1`, `spectre_v2` "Mitigation:
 Branch predictor hardening, BHB", `spec_store_bypass` "Not affected", probe 23/2/0, `poweroff` holding); the secure
-image did not (F10). The re-test of the secure image with `device_tree_address` is in the answers of 2026-11-12.
+image did not (F10). On `4a967ba`, with `device_tree_address`, the secure image booted too (the answers to part 3
+above; no UART that round).
 
 | Step | Action | Expected |
 | --- | --- | --- |
@@ -503,8 +554,9 @@ change and a repeat of its phase.
 - [x] Phase 1 and phase 2 passed on an eMMC CM4 (open scenario), the sandbox probe at 0 FAIL (`8726622b`,
   2026-11-11)
 - [x] Phase 2 AES row on the rebuilt image: `xts-aes-neonbs` (2026-11-11, `04e4fba`)
-- [ ] Phase 2b decided: TF-A boots the **secure** image with `device_tree_address` (`cm4_tfa` stays on) or it does
-  not (off, reported). The open image booted (2026-11-11); the secure one broke before the fix (F10)
+- [x] Phase 2b decided: TF-A boots the **secure** image with `device_tree_address` (2026-11-12, `4a967ba`, without
+  UART); `cm4_tfa` on by default since 2026-11-13. The open image booted (2026-11-11); the secure one broke before
+  the fix (F10)
 - [x] Phase 3 passed: the module locked to its key, its device key exported, `cryptcheck` keyslot 0 (2026-11-12)
 - [x] Phase 4 passed: unattended boot with the root unlocked, `privkey` refused, `pubkey` matching the registry,
   `xts-aes-neonbs` in use, `poweroff` holds (2026-11-12)
@@ -512,8 +564,9 @@ change and a repeat of its phase.
   released too early (the page's side), the Pi 5 regression run (`d49c6c2e`) (2026-11-12)
 - [x] Measurements filled in, CM4 and Pi 5 (report 2, §9)
 - [x] README, CLAUDE.md and the wiki status updated with the board serial and the date (2026-11-12)
-- [ ] After the update: `otp-growroot` active, no `crypt_resize` warning (answers of 2026-11-12)
+- [x] After the update: `otp-growroot` active, no `crypt_resize` warning (2026-11-12, `4a967ba`)
 
 Afterwards, a separate decision: product hardening for CM4 deployments (hardware EEPROM write protection with
-`eeprom_write_protect=1`, `program_arb=1`, `program_jtag_lock=1`), and whether a module with a device key of unknown
+`eeprom_write_protect=1`, `program_arb=1` (now `provisioning.arb`), `program_jtag_lock=1`), and whether a module with
+a device key of unknown
 origin is refused.

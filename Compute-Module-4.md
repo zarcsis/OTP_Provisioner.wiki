@@ -46,7 +46,7 @@ Any other SoC is refused at connect, before the server hears of it.
 | rpi-image-gen device layer, device class | `rpi5`, `pi5` | `rpi-cm4`, `cm4` |
 | Storage | SD card | eMMC (a CM4 Lite: SD card); `mmcblk0` either way |
 | End of stage 3 (`shutdown`) | powers off | shuts down; while nRPIBOOT is low it comes straight back as *BCM2711 Boot* (a BCM2711 halts through a reset, and the ROM takes the USB boot path first) |
-| Armstub (EL3 firmware) | Arm Trusted Firmware, in the Pi 5's boot firmware | the Raspberry Pi stub, no EL3 services; Arm Trusted Firmware optional (`builds.image.cm4_tfa`) |
+| Armstub (EL3 firmware) | Arm Trusted Firmware, in the Pi 5's boot firmware | Arm Trusted Firmware from Debian (`builds.image.cm4_tfa`, on by default); without it the Raspberry Pi stub, no EL3 services |
 | Station images | `clear`, `crypt` | `cm4-clear`, `cm4-crypt` |
 | Gadget target (`builds.gadget.targets`) | `pi5-family` (or `pi5`, `cm5`, `500`) | `cm4` (or `pi4-family`) |
 
@@ -61,7 +61,8 @@ Any other SoC is refused at connect, before the server hears of it.
   refused second stage. A BCM2711 ROM that did not run the second stage says nothing about OTP: the server assumes
   nothing from it and tells the operator to check the cable and the jumper.
 * Stage 1's `config.txt` is `uart_2ndstage=1`, `recovery_reboot=1`, no `set_reboot_order`; in the secure scenario
-  `program_pubkey=1` (and `program_jtag_lock=1` with `provisioning.jtag_lock`), as on a Pi 5.
+  `program_pubkey=1` (and `program_jtag_lock=1` with `provisioning.jtag_lock`), as on a Pi 5; on a CM4 also
+  `program_arb=1` with `provisioning.arb`.
 * Secure: [`stage1.sh`](https://github.com/zarcsis/OTP_Provisioner/blob/master/docker/scripts/stage1.sh) with
   `CHIP=2711` runs `update-pieeprom.sh -k … -p …`: the config signed with the board's key, the public key embedded.
   Its self-checks are the Pi 5's minus the counter-signatures: `bootconf.sig` verifies, the embedded `pubkey.bin`
@@ -123,7 +124,8 @@ Any other SoC is refused at connect, before the server hears of it.
 | Setting | Default | For the CM4 |
 | --- | --- | --- |
 | `builds.image.families` | `pi5`, `cm4` (one per line) | the families the station builds its OS image for, a clear and a crypt image each: four images by default, about 12 minutes each. Stage 3 of a board whose family is not listed waits with a note naming this setting. A station that never sees a CM4 can drop `cm4` and save two builds. |
-| `builds.image.cm4_tfa` | `false` | the CM4 images boot through Arm Trusted Firmware (Debian's `arm-trusted-firmware`, platform rpi4: `bl31.bin` as the armstub, `armstub=bl31.bin`, `enable_gic=1`, `enable_uart=1`, `device_tree_address=0x4000000` under `[cm4]`). It gives the kernel the Spectre v2 / v4 workarounds the Raspberry Pi stub lacks (see (f) below). Off until a module has booted the secure image with it ([test plan, phase 2b](Compute-Module-4-Test-Plan#phase-2b-optional-arm-trusted-firmware-on-the-cm4)); switching it rebuilds the cm4 images. |
+| `builds.image.cm4_tfa` | `false` | the CM4 images boot through Arm Trusted Firmware (Debian's `arm-trusted-firmware`, platform rpi4: `bl31.bin` as the armstub, `armstub=bl31.bin`, `enable_gic=1`, `enable_uart=1`, `device_tree_address=0x4000000` under `[cm4]`). It gives the kernel the Spectre v2 / v4 workarounds the Raspberry Pi stub lacks (see (f) below). On by default since a module booted the secure image with it ([test plan, phase 2b](Compute-Module-4-Test-Plan#phase-2b-optional-arm-trusted-firmware-on-the-cm4)); the `false` earlier versions wrote into the sheet is read as `true`; switching it rebuilds the cm4 images. |
+| `provisioning.arb` | `false` | secure scenario, CM4 only: stage 1 adds `program_arb=1`, which writes the bootloader anti-rollback version of the station's `recovery.bin` into OTP (IRREVERSIBLE); EEPROM bootloaders of an older version stop booting. Refused when the EEPROM image or stage 2's bootloader is older. A Pi 5 is not sent it (its `recovery.bin` has no such option). See (a). |
 | `builds.gadget.targets` | `pi5-family,cm4` | pi-gen-micro targets, **comma-separated** (the station reads spaces as commas: pi-gen-micro splits at commas only, and a space would make it skip the target with a warning). Stage 2 needs one target of the board's family. A sheet that still says `pi5-family` (the old default) is read as the new default. |
 
 The Pi 5 keeps the names it had before families: the `clear` / `crypt` labels, `current-clear.json`, the
@@ -169,6 +171,7 @@ Details of the preparation are on [Custom images and the Imager file](Custom-Ima
   [Disk encryption](Disk-Encryption)); the device key passes through the page once (the accepted demo weakness, see
   [Security model](Security-Model)).
 * `provisioning.jtag_lock` is off by default on both. **For a product, turn it on**: VideoCore JTAG is a way to OTP.
+* `provisioning.arb` (CM4 only) is off by default too. For a product, consider it once tested on hardware: see (a).
 
 ### Weaker on a CM4
 
@@ -186,9 +189,13 @@ attacker can therefore **reflash a locked module's EEPROM**:
   Raspberry Pi's development key, which shuts out the oldest bootloaders that know nothing of secure boot; the older
   secure-boot-capable releases remain.
 
-Bootloader anti-rollback (`program_arb=1`, `recovery.bin` 2026-10-23 and later) exists for the BCM2711, but per the
-release notes it is implemented in software in the bootloader, not in the ROM. The station does not set it, and how
-well it holds against very old releases is unclear.
+Bootloader anti-rollback (`program_arb=1`, `recovery.bin` 2026-10-23 and later) exists for the BCM2711; per the
+release notes it is implemented in software in the bootloader ("bootmain watermark"), not in the ROM. The station sets
+it with `provisioning.arb` (off by default, since 2026-11-13): the version written is that of the station's
+`recovery.bin` (its `MFG_VER`, 2 in the 2026-10-23 release), and the stage is refused when the EEPROM image or stage 2's
+`bootcode4.bin` / `bootmain` are older, since stage 2 would never boot again. An older `recovery.bin` still runs over
+rpiboot and can flash an older bootloader, which then stops: a denial of service, no longer a downgrade. How well it
+holds against very old releases is unclear, and it is not confirmed on hardware yet.
 
 What a product would need:
 
@@ -196,7 +203,7 @@ What a product would need:
   1's `config.txt`. Not implemented in the station yet; a possible option. A protected EEPROM is out of the station's
   reach too: provisioning such a module again needs the pin released first;
 * **nRPIBOOT not routed to an accessible jumper or test point**;
-* `program_arb=1` considered after testing it on hardware.
+* `provisioning.arb` on, once tested on hardware.
 
 **(b) The key lock lives in the OS firmware.** On a BCM2711, `lock_device_private_key=1` is applied by `start4.elf`
 inside the signed `boot.img`, not by the EEPROM. Firmware older than 2025-08 ignores the line silently, and the OS
@@ -228,8 +235,8 @@ Debian's Arm Trusted Firmware into the CM4 images as the armstub. On `8726622b` 
 lines (`spectre_v2`: "Mitigation: Branch predictor hardening, BHB"; `spec_store_bypass`: "Not affected"). On the
 secure image it broke the boot: TF-A expands the device tree in place to 1 MiB (`fdt_open_into(dtb, dtb, 0x100000)` in
 `rpi4_prepare_dtb()`), and the firmware had put the tree 0x61 bytes below the initramfs, whose start TF-A then
-overwrote. The layer now pins the tree at 64 MiB (`device_tree_address=0x4000000`); the setting stays off until the
-secure image has booted with it.
+overwrote. The layer now pins the tree at 64 MiB (`device_tree_address=0x4000000`), and with it the secure image
+booted on the module too (2026-11-12, `4a967ba`): the setting is on by default since.
 
 Two smaller points:
 
@@ -242,11 +249,11 @@ Two smaller points:
 | Risk on a CM4 | Today | For a product |
 | --- | --- | --- |
 | EEPROM reflashed over rpiboot (denial of service) | possible with physical access and RPIBOOT; the station can reprovision | EEPROM write protection; nRPIBOOT not reachable |
-| Bootloader downgrade with the board's own signed config | possible; `program_arb` not set | EEPROM write protection; `program_arb=1` after hardware tests |
+| Bootloader downgrade with the board's own signed config | possible unless `provisioning.arb` (off by default) | EEPROM write protection; `provisioning.arb` after hardware tests |
 | Old firmware ignoring `lock_device_private_key` | refused by `check_firmware_lock` | keep the check; pin and record the firmware version |
 | Firmware fixes | need stage 3 again | plan re-provisioning for firmware updates |
 | Software AES | the constant-time `xts-aes-neonbs`, loaded by the initramfs; about 60-70 MiB/s, CPU cost | measure for the workload |
-| Spectre v2, speculative store bypass (untrusted apps) | Vulnerable without EL3 firmware | Arm Trusted Firmware (`builds.image.cm4_tfa`) once confirmed on a module |
+| Spectre v2, speculative store bypass (untrusted apps) | mitigated through Arm Trusted Firmware (`builds.image.cm4_tfa`, on by default); Vulnerable with it off | keep it on |
 | VideoCore JTAG | open unless `provisioning.jtag_lock` | `program_jtag_lock=1` |
 
 ## Sandboxed apps on a CM4
@@ -342,12 +349,14 @@ The secure run found Arm Trusted Firmware breaking the secure image (fixed: (f))
 growth of the encrypted root could not resize its mapping once the HMAC was locked (fixed: the initramfs now grows the
 partition before the container is opened, `otp-growpart`).
 
+The re-test at `4a967ba` (2026-11-12) confirmed Arm Trusted Firmware on the secure image and the first-boot growth of
+the encrypted root on the module (`otp-growroot` done, no `crypt_resize` warning).
+
 **Not confirmed on hardware:**
 
-* Arm Trusted Firmware on the secure image with `device_tree_address`;
 * the first boot of an Imager file (an SD-card module: `otp-growpart` growing the partition in the initramfs; it did
   on a locked Pi 5, `ebbdf4fd`, on 2026-11-12);
-* the station's version from 2026-11-12 on the module (`otp-growroot` active, no `crypt_resize` warning).
+* `program_arb=1` (`provisioning.arb`).
 
 ## How to check a CM4 on hardware
 

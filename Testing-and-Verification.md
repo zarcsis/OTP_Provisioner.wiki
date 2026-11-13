@@ -151,7 +151,16 @@ Imager file written to the same SD card. Stages 2-3: `otp-growroot` grew the fil
 initramfs before cryptroot, the LUKS2 mapping opened at the partition's size, `otp-growroot` grew the file system,
 the HMAC locked after the unlock (`0x901`), cloud-init done, no failed units, no `crypt_resize` warning.
 
-Not confirmed on hardware: Arm Trusted Firmware on the secure image with `device_tree_address`.
+**On hardware, 2026-11-12, the locked CM4 `8726622b` at `4a967ba` (the tester's third report):** stages 2-3 with and
+without Arm Trusted Firmware. Through TF-A: an unattended boot (`PSCIv1.1`, `spectre_v2` "Mitigation: … BHB",
+`spec_store_bypass` "Not affected", `device_tree_address=0x4000000` in effect), two reboots, `poweroff` holding. Both
+ways: `otp-growroot` done (the file system filling the mapping, the mapping the partition), `HMAC_LOCKED`, the sandbox
+probe 23/2/0. Off the board: a loop-disk test of `otp-growpart` (38/38, MBR and GPT, the real `sfdisk`, `partx`,
+`cryptsetup`) and an inspection of the six image sets (33/33). Its review note F11 is fixed; with Arm Trusted Firmware
+on by default and `provisioning.arb`, `master` at `dc5cb9e`: pytest 1305 passed, 3 skipped, the page self-test 670
+checks.
+
+Not confirmed on hardware: `program_arb=1` (`provisioning.arb`, a CM4 only).
 
 Keep a **sacrificial board** for hardware tests: `program_pubkey`, the device key and `program_jtag_lock` are forever.
 
